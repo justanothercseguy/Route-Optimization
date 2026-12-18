@@ -1,13 +1,30 @@
-from pathlib import Path
-
 from bench.parsers.cvrplib import parse_vrplib, read_solution_cost
 from bench.parsers.solomon import parse_solomon
 
-DATA = Path(__file__).parent / "data"
+# A tiny instance in the Solomon format, kept inline so the test needs no data file.
+MINI_SOLOMON = """\
+MINI1
+
+VEHICLE
+NUMBER     CAPACITY
+   3         50
+
+CUSTOMER
+CUST NO.  XCOORD.   YCOORD.    DEMAND   READY TIME  DUE DATE   SERVICE   TIME
+
+    0      40         50          0          0       1236          0
+    1      45         68         10        100        400         90
+    2      45         70         30          0       1127         90
+    3      42         66         10         65        146         90
+    4      42         68         10        727        782         90
+    5      42         65         10         15         67         90
+"""
 
 
-def test_solomon_parser():
-    inst = parse_solomon(DATA / "mini_solomon.txt")
+def test_solomon_parser(tmp_path):
+    f = tmp_path / "mini_solomon.txt"
+    f.write_text(MINI_SOLOMON)
+    inst = parse_solomon(f)
     assert inst["name"] == "MINI1"
     assert inst["num_vehicles"] == 3 and inst["capacity"] == 50
     assert len(inst["nodes"]) == 6
