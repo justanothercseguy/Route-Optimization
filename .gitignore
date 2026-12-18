@@ -7,22 +7,19 @@ __pycache__/
 .hypothesis/
 
 # C++ build output and compilers
-solver/build/
-build/
+/solver/build/
 *.exe
 *.pdb
-*.a
-*.o
-*.obj
 
 # Web
-web/node_modules/
+/web/node_modules/
 node_modules/
-web/dist/
+/web/dist/
 
-# Downloaded data and caches (re-create them with the scripts; check licences first)
-data/
-cache/
+# Downloaded data and caches at the top level only (re-create them with the scripts).
+# Anchored with a leading / so test fixtures like bench/tests/data/ are still committed.
+/data/
+/cache/
 
 # Local databases and secrets
 *.db
