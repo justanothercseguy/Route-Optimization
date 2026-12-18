@@ -1,0 +1,16 @@
+# Render Blueprint: free web service running the API + solver from the Dockerfile.
+# In Render: New + -> Blueprint -> pick this repo. Then set the two env vars below.
+services:
+  - type: web
+    name: route-optimizer-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL        # Neon (or Supabase) Postgres connection string
+        sync: false
+      - key: CORS_ORIGINS        # your Vercel URL, e.g. https://route-optimizer.vercel.app
+        sync: false
+      - key: GEOCODER_USER_AGENT
+        value: route-optimizer-demo

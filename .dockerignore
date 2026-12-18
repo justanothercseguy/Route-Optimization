@@ -1,0 +1,7 @@
+solver/build
+web
+data
+docs
+**/__pycache__
+*.db
+.git

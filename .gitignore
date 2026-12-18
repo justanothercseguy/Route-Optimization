@@ -1,0 +1,38 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.hypothesis/
+
+# C++ build output and compilers
+solver/build/
+build/
+*.exe
+*.pdb
+*.a
+*.o
+*.obj
+
+# Web
+web/node_modules/
+node_modules/
+web/dist/
+
+# Downloaded data and caches (re-create them with the scripts; check licences first)
+data/
+cache/
+
+# Local databases and secrets
+*.db
+.env
+.env.*
+!.env.example
+web/.env
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

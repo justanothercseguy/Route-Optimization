@@ -1,0 +1,2 @@
+# Only needed to download OpenStreetMap data (roads/download_osm.py)
+osmnx>=1.9
