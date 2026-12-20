@@ -6,10 +6,11 @@ delivery time windows, and your vehicles, and it plans who goes where and when.
 
 - **Solver core in C++17**, every algorithm hand-written: Clarke–Wright savings, sweep,
   regret insertion, local search (2-opt, Or-opt, relocate, swap, 2-opt*) with **O(1)
-  time-window feasibility checks**, simulated annealing, Held–Karp, Dijkstra / A* /
+  time-window feasibility checks**, ruin and recreate, simulated annealing, Held–Karp, Dijkstra / A* /
   bidirectional Dijkstra on OpenStreetMap roads, k-d tree.
 - **Evaluated five ways:** validator on every run, Solomon / CVRPLIB best-known gaps,
-  Google OR-Tools at equal time limits, real Amazon driver routes, exact optimum on small cases.
+  Google OR-Tools at equal time limits, real Amazon routes (planned from scratch, never from
+  the driver's order), exact optimum on small cases.
 - **Traffic-aware:** travel times depend on the time of day (time-dependent VRP, FIFO),
   refined by drivers' real times; optional live traffic plug-in. No Google Maps needed.
 - **Web app:** FastAPI + PostgreSQL + React/Leaflet: type addresses (typos auto-corrected),
@@ -61,13 +62,13 @@ Visual Studio). Set `VRP_SOLVER` to point elsewhere.
 ## Using the solver directly
 
 ```bash
-vrp_solver solve --instance x.json --algo savings+ls+sa --time 5 --seed 1 --out sol.json
+vrp_solver solve --instance x.json --algo savings+ls+rr --time 5 --seed 1 --out sol.json
 vrp_solver validate --instance x.json --solution sol.json
 vrp_solver exact --instance small.json --method heldkarp
 vrp_solver matrix --graph data/jaipur/graph.json --points points.json
 ```
 Algorithms: `nn | savings | sweep | cheapest | regret2 | regret3` optionally followed by
-`+ls` (local search) and `+sa` (simulated annealing).
+`+ls` (local search) and `+rr` (ruin and recreate, the default) or `+sa` (simulated annealing).
 
 ## Reproducing the results
 
@@ -82,7 +83,8 @@ python -m bench.run_benchmarks --suite standard --families cvrplib --filter X-n1
 python -m bench.run_benchmarks --suite scaling --ortools --time 5
 python -m bench.run_benchmarks --suite exact
 python -m bench.run_benchmarks --suite quality-vs-time --families solomon --time 30
-python -m bench.evaluate_amazon --routes 100 --score High --time 2   # streams from AWS Open Data
+python -m bench.evaluate_amazon --routes 240 --score High --cache cache/amazon_high   # once: streams from AWS Open Data and saves the routes
+python -m bench.evaluate_amazon --cache cache/amazon_high --split holdout --time 2   # ours vs OR-Tools vs driver
 python -m bench.traffic_benchmark --seeds 10 --time 2                 # static vs traffic-aware (simulated city)
 python -m bench.multitrip_benchmark                                  # one trip vs several trips per scooter (simulated)
 python -m bench.report                                               # -> docs/RESULTS.md

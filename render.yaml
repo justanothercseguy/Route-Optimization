@@ -1,10 +1,11 @@
-# Render Blueprint: free web service running the API + solver from the Dockerfile.
-# In Render: New + -> Blueprint -> pick this repo. Then set the two env vars below.
+# Render Blueprint: free web service running the API + C++ solver from the Dockerfile.
+# In Render: New + -> Blueprint -> pick this repo. Then fill in the two secret values below.
 services:
   - type: web
     name: route-optimizer-api
     runtime: docker
     plan: free
+    region: singapore            # closest Render region to India
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
     envVars:
@@ -12,5 +13,10 @@ services:
         sync: false
       - key: CORS_ORIGINS        # your Vercel URL, e.g. https://route-optimizer.vercel.app
         sync: false
-      - key: GEOCODER_USER_AGENT
+      - key: GEOCODER_USER_AGENT # name the app gives to the free OpenStreetMap servers
         value: route-optimizer-demo
+      # The free server has 512 MB of memory: keep downloaded street maps city-sized.
+      - key: MAX_AREA_KM2
+        value: "150"
+      - key: MAX_GRAPH_NODES
+        value: "120000"

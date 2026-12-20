@@ -87,3 +87,13 @@ def test_maps_are_downloaded_once_and_reused(tmp_path, monkeypatch):
     assert len(json.loads(graph.read_text())["nodes"]) == 19 * 19
     assert areas.prepare([home], [(0.02, 0.02)])["status"] == "ready" and len(calls) == 2  # covered: no new download
     assert areas.graph_for([home], [(0.2, 0.2)]) is None  # outside this map
+
+
+def test_area_cap_skips_download(tmp_path, monkeypatch):
+    """On a small server a too-big area is not downloaded; plans fall back to estimates."""
+    monkeypatch.setattr(areas, "DATA", tmp_path)
+    monkeypatch.setattr(areas, "MAX_AREA_KM2", 1.0)
+    monkeypatch.setattr(areas.streetmap, "fetch_streets",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not download")))
+    state = areas.prepare([(26.9, 75.8)], [(26.95, 75.85)])
+    assert state["status"] == "failed" and "too big" in state["error"]

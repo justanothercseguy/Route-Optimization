@@ -178,6 +178,10 @@ def test_road_geometry(tmp_path, monkeypatch):
         assert rt["geometry"] == "road"
         assert len(rt["legs"]) == len(rt["stops"]) + 1
         assert all(len(leg) >= 2 for leg in rt["legs"])
+        assert rt["far_from_road"] == []
+    with TestClient(app) as c:  # a point on the grid snaps to itself; one 1.1 km off it is far
+        pts = c.post("/roads/snap", json={"points": [nodes[40], [nodes[0][0], nodes[0][1] - 0.01]]}).json()["points"]
+    assert pts[0]["distance_m"] < 1 and pts[1]["distance_m"] > 900
 
 
 @pytest.mark.skipif(not HAVE, reason="build the C++ solver first")
@@ -329,3 +333,100 @@ def test_best_of_several_starts():
     assert many[0]["distance"] == one["distance"]  # same seed, same answer
     best = vrp_io.solve_best(inst, "savings+ls+sa", 0.3, 1, starts=3)
     assert best["feasible"] and vrp_io.validate(inst, best["routes"])[0]
+
+
+def test_simpler_queries_for_kitchen_addresses():
+    from api.main import simpler_queries
+    q = simpler_queries("• State Central Library, Cubbon Park Rd, near Ambedkar Veedhi, Bengaluru")
+    assert q[0].startswith("State Central Library") and "near" not in q[1]
+    assert "Cubbon Park Rd, Bengaluru" in q
+
+
+@pytest.mark.skipif(not HAVE, reason="build the C++ solver first")
+def test_order_outside_shift_gets_its_own_reason():
+    p = plan(4)
+    p["day_start"], p["day_end"] = "13:00", "15:00"
+    p["orders"][0]["window_start"], p["orders"][0]["window_end"] = "11:00", "12:00"
+    for o in p["orders"][1:]:
+        o["window_start"], o["window_end"] = "13:15", "14:30"
+    with TestClient(app) as c:
+        body = c.post("/plan", json=p).json()
+    assert [(u["id"], u["reason"]) for u in body["unassigned"]] == [("o0", "outside_shift")]
+
+
+@pytest.mark.skipif(not HAVE, reason="build the C++ solver first")
+def test_plan_is_checked_twice_and_ortools_compares():
+    pytest.importorskip("ortools")
+    with TestClient(app) as c:
+        body = c.post("/plan", json=plan()).json()
+        assert body["checks"]["python_ran"] and not body["checks"]["python_errors"]
+        assert not body["checks"]["engine_errors"]
+        row = c.post("/compare", json={"plan": plan(), "algos": ["ortools"]}).json()[0]
+        assert row["algorithm"] == "ortools" and row["total_km"] > 0
+
+
+def test_vehicle_count_has_no_hidden_cap_and_type_is_kept():
+    from api.plan import PlanRequest
+    req = PlanRequest(**dict(plan(), vehicles=500, vehicle_name="van"))
+    assert req.vehicles == 500 and req.vehicle_name == "van"
+
+
+def _grid_graph(tmp_path, W=30):
+    import json as _json
+    nodes = [[26.83 + r * 0.0015, 75.78 + c * 0.0015] for r in range(W) for c in range(W)]
+    edges = []
+    for r in range(W):
+        for c in range(W):
+            u = r * W + c
+            for v in ([u + 1] if c + 1 < W else []) + ([u + W] if r + 1 < W else []):
+                d = vrp_io.haversine_m(*nodes[u], *nodes[v])
+                edges += [[u, v, d], [v, u, d]]
+    g = tmp_path / "graph.json"
+    g.write_text(_json.dumps({"nodes": nodes, "edges": edges}))
+    return g, nodes
+
+
+def _uses(routes, u, v):
+    for rt in routes:
+        for leg in rt["leg_nodes"]:
+            for a, b in zip(leg, leg[1:]):
+                if {a, b} == {u, v}:
+                    return True
+    return False
+
+
+@pytest.mark.skipif(not HAVE, reason="build the C++ solver first")
+def test_blocked_road_is_never_driven(tmp_path, monkeypatch):
+    """Block a street a route drives on: the live re-plan, a new plan and the drawn paths
+    must all avoid it (fails if any leg still crosses the blocked edge)."""
+    g, nodes = _grid_graph(tmp_path)
+    monkeypatch.setenv("ROAD_GRAPH", str(g))
+    with TestClient(app) as c:
+        body = c.post("/plan", json=plan(8)).json()
+        leg = max((leg for rt in body["routes"] for leg in rt["leg_nodes"]), key=len)
+        u, v = leg[len(leg) // 2], leg[len(leg) // 2 + 1]
+        assert _uses(body["routes"], u, v)
+        mid = [(nodes[u][0] + nodes[v][0]) / 2, (nodes[u][1] + nodes[v][1]) / 2]
+        ev = c.post("/roads/events", json={"lat": mid[0], "lon": mid[1], "kind": "closed"}).json()
+        try:
+            assert {ev["u"], ev["v"]} == {u, v}
+            live = c.post(f"/runs/{body['run_id']}/replan_live", json={"now": "11:00", "positions": {}}).json()
+            assert not _uses(live["routes"], u, v), "live re-plan still drives through the blocked road"
+            fresh = c.post("/plan", json=plan(8)).json()
+            assert not _uses(fresh["routes"], u, v), "new plan drives through the blocked road"
+        finally:
+            c.delete(f"/roads/events/{ev['id']}")
+
+
+def test_blocking_one_half_of_a_divided_road_blocks_both(tmp_path):
+    """Two one-way carriageways 20 m apart (east- and westbound) and a side street: closing
+    the eastbound one also finds the westbound one."""
+    import json as _json
+    from roads import conditions as rc
+    nodes = [[26.85, 75.80], [26.85, 75.81], [26.85018, 75.81], [26.85018, 75.80], [26.86, 75.80]]
+    edges = [[0, 1, 1000], [2, 3, 1000], [0, 4, 1100], [4, 0, 1100]]
+    g = tmp_path / "graph.json"
+    g.write_text(_json.dumps({"nodes": nodes, "edges": edges}))
+    e = rc.nearest_edge(26.85, 75.805, g)
+    assert (e["u"], e["v"]) == (0, 1) and not e["two_way"]
+    assert [(p["u"], p["v"]) for p in rc.parallel_edges(e, g)] == [(2, 3)]

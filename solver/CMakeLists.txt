@@ -26,6 +26,7 @@ add_library(vrp_core
   src/local_search/search_state.cpp
   src/local_search/local_search.cpp
   src/metaheuristics/simulated_annealing.cpp
+  src/metaheuristics/ruin_recreate.cpp
   src/graph/road_graph.cpp
 )
 target_include_directories(vrp_core PUBLIC include third_party)

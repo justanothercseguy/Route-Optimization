@@ -1,10 +1,11 @@
 import { useState } from "react";
 import AddressField from "./AddressField.jsx";
 import OrderForm from "./OrderForm.jsx";
-import { isSample, located, parseLines } from "../lib/orders.js";
+import { isSample, located, parseLines, VEHICLES, vehicleOf } from "../lib/orders.js";
 
 const ALGOS = [
-  ["savings+ls+sa", "Best routes (recommended)"], ["savings+ls", "Quick"], ["savings", "Savings only"],
+  ["savings+ls+rr", "Best routes (recommended)"], ["savings+ls+sa", "Annealing (older search)"],
+  ["savings+ls", "Quick"], ["savings", "Savings only"],
   ["regret3", "Regret insertion only"], ["sweep", "Sweep only"], ["nn", "Nearest stop first"],
 ];
 
@@ -23,7 +24,7 @@ function Counter({ label, hint, value, min = 0, step = 1, onChange }) {
 }
 
 // One kitchen: name, address (typed or picked on the map) and, with several kitchens, its scooters.
-function Kitchen({ kitchen, change, onMap, onRemove, scooters, setScooters }) {
+function Kitchen({ kitchen, change, onMap, onRemove, scooters, setScooters, veh }) {
   const [address, setAddress] = useState(kitchen.address ?? "");
   return (
     <div style={{ borderTop: "1px solid var(--line)", padding: "12px 0 4px" }}>
@@ -35,20 +36,24 @@ function Kitchen({ kitchen, change, onMap, onRemove, scooters, setScooters }) {
       <div className="row" style={{ marginBottom: 6 }}>
         <button className="link small" onClick={onMap}>Pick the spot on the map</button>
         {onRemove && <button className="link small" onClick={onRemove}>Remove this kitchen</button>}</div>
-      {setScooters && <Counter label="Scooters" hint={`at ${kitchen.name || "this kitchen"}`} min={1} value={scooters} onChange={setScooters} />}
+      {setScooters && <Counter label={veh.one === "Vehicle" ? "Vehicles" : veh.many[0].toUpperCase() + veh.many.slice(1)} hint={`at ${kitchen.name || "this kitchen"} (the most the plan may use)`} min={1} value={scooters} onChange={setScooters} />}
     </div>
   );
 }
 
-export function FleetPanel({ settings, setSettings, depot, setDepot, extra, setExtra, onMoveKitchen, onNext }) {
+export function FleetPanel({ settings, setSettings, veh, onVehicleType, depot, setDepot, extra, setExtra, onMoveKitchen, onNext }) {
   const set = (k) => (v) => setSettings((s) => ({ ...s, [k]: v }));
   const onInput = (k) => (e) => set(k)(e.target.value);
   return (
     <>
-      <h2>Your scooters</h2>
-      <p className="muted small">Never more than this number is used. A scooter that runs out comes back, reloads and goes out again.</p>
-      {extra.length === 0 && <Counter label="Scooters" hint="on duty today" min={1} value={settings.vehicles} onChange={set("vehicles")} />}
-      <Counter label="Boxes per trip" hint="what one scooter carries" min={1} value={settings.capacity} onChange={set("capacity")} />
+      <h2>Your vehicles</h2>
+      <label className="field">What do you deliver with?
+        <select className="input" value={settings.vehicle_type} onChange={(e) => onVehicleType(e.target.value)}>
+          {Object.entries(VEHICLES).map(([k, v]) => <option key={k} value={k}>{v.one === "Vehicle" ? "Something else" : v.one}</option>)}</select></label>
+      <p className="muted small">Picking one fills in typical boxes per trip and speed. They are only starting values: change them to match your own {veh.many}.</p>
+      <p className="muted small">You set how many you have; there is no other limit. The plan uses only as many as it needs, never more. A {veh.one.toLowerCase()} that runs out of boxes comes back, reloads and goes out again.</p>
+      {extra.length === 0 && <Counter label={`${veh.one === "Vehicle" ? "Vehicles" : veh.many[0].toUpperCase() + veh.many.slice(1)} you have`} hint="the most the plan may use today" min={1} value={settings.vehicles} onChange={set("vehicles")} />}
+      <Counter label="Boxes per trip" hint={`what one ${veh.one.toLowerCase()} carries`} min={1} value={settings.capacity} onChange={set("capacity")} />
       <Counter label="Reload time" hint="minutes at the kitchen" step={5} value={settings.reload_min} onChange={set("reload_min")} />
       <div className="two" style={{ marginTop: 6 }}>
         <label className="field">Start<input className="input" type="time" value={settings.day_start} onChange={onInput("day_start")} /></label>
@@ -56,9 +61,9 @@ export function FleetPanel({ settings, setSettings, depot, setDepot, extra, setE
       </div>
       <h2 style={{ margin: "18px 0 10px" }}>{extra.length ? "Your kitchens" : "Your kitchen"}</h2>
       <Kitchen kitchen={depot} change={(c) => setDepot((d) => ({ ...d, ...c }))} onMap={() => onMoveKitchen(0)}
-        scooters={settings.vehicles} setScooters={extra.length ? set("vehicles") : null} />
+        scooters={settings.vehicles} setScooters={extra.length ? set("vehicles") : null} veh={veh} />
       {extra.map((k, i) => (
-        <Kitchen key={k.key} kitchen={k} onMap={() => onMoveKitchen(i + 1)} scooters={k.vehicles} setScooters={(vehicles) => setExtra((x) => x.map((y, j) => (j === i ? { ...y, vehicles } : y)))}
+        <Kitchen key={k.key} veh={veh} kitchen={k} onMap={() => onMoveKitchen(i + 1)} scooters={k.vehicles} setScooters={(vehicles) => setExtra((x) => x.map((y, j) => (j === i ? { ...y, vehicles } : y)))}
           change={(c) => setExtra((x) => x.map((y, j) => (j === i ? { ...y, ...c } : y)))} onRemove={() => setExtra((x) => x.filter((_, j) => j !== i))} />
       ))}
       <button className="btn sm" onClick={() => { setExtra((x) => [...x, { key: Date.now(), name: `Kitchen ${x.length + 2}`, lat: depot.lat + 0.012 * (x.length + 1), lon: depot.lon, vehicles: 2 }]); onMoveKitchen(extra.length + 1); }}>+ Add another kitchen</button>
@@ -155,7 +160,7 @@ export function OrdersPanel({ orders, onAdd, onAddMany, onEdit, onRemove, pendin
 export function PlanPanel({ settings, extra, orders, busy, mapLoading, onPlan, setStep }) {
   const boxes = orders.reduce((a, o) => a + (+o.demand || 0), 0);
   const lines = [
-    ["Scooters", settings.vehicles + extra.reduce((a, k) => a + k.vehicles, 0), 1], ...(extra.length ? [["Kitchens", extra.length + 1, 1]] : []), ["Boxes per trip", settings.capacity, 1], ["Shift", `${settings.day_start} to ${settings.day_end}`, 1],
+    [`${vehicleOf(settings.vehicle_type).one === "Vehicle" ? "Vehicles" : vehicleOf(settings.vehicle_type).many.replace(/^./, (c) => c.toUpperCase())} available`, settings.vehicles + extra.reduce((a, k) => a + k.vehicles, 0), 1], ...(extra.length ? [["Kitchens", extra.length + 1, 1]] : []), ["Boxes per trip", settings.capacity, 1], ["Shift", `${settings.day_start} to ${settings.day_end}`, 1],
     ["Orders", orders.length, 2], ["Boxes to deliver", boxes, 2],
   ];
   return (

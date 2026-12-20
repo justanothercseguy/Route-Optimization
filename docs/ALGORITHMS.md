@@ -162,6 +162,29 @@ which costs O(L) to summarise. Inter-route moves are fully O(1).
 - **Failure cases:** needs time (it is the slow part); poorly tuned T0 wastes time; for
   vehicle-count minimisation a dedicated route-elimination step would be better.
 
+## 6b. Ruin and recreate (default) — `src/metaheuristics/ruin_recreate.cpp`
+
+A simplified version of SISR (Christiaens & Vanden Berghe, *Transportation Science* 2020).
+Annealing changes one or two stops per step; with tight time windows most such steps are
+infeasible, so it gets stuck. Ruin and recreate takes bigger steps:
+
+- **Ruin:** pick a random stop; walk through it and its nearest neighbours (close on the map)
+  and remove a short string of consecutive stops (1–10) around each, until about
+  `n/5` stops (between 10 and 30, random 1 to 2× that) are out. Nearby stops come out together,
+  so they can be rebuilt in a different order.
+- **Recreate:** put the removed stops back one by one at their cheapest feasible place (O(1)
+  check per position with the prefix/suffix segments), in a random order, farthest-from-depot
+  first, or tightest-window first. Each position is skipped with 1% probability ("blinks"), so
+  the same ruin can rebuild differently. A new vehicle is opened only if the fleet has one left.
+- **Accept** like annealing (always if shorter, else with probability `exp(−Δ/T)`, with `T`
+  cooling from 1× to 0.005× the average edge length). If a stop fits nowhere, the attempt is
+  dropped. Keeps the best ever; ends with a local-search polish (2-opt is not in the ruin step).
+- **Measured:** before/after on the Amazon tuning and held-out routes, one thread and 2 s,
+  in RESULTS.md. Only the removal size and the temperature were tuned, on the tuning routes.
+- **Failure cases:** one ruin–recreate step costs O(removed × route length), so it does
+  fewer steps per second than annealing on very long routes; it does not try to use fewer
+  vehicles.
+
 ## 7. Road network — `src/graph/road_graph.cpp`
 
 - **Graph:** CSR adjacency list (offsets + targets + weights), O(V+E) memory, contiguous
@@ -237,7 +260,7 @@ orders are left out in total.
   move such orders during local search.
 
 ### Several starts, best one wins (`bench/vrp_io.py: solve_best`)
-The app runs the annealing from up to 8 random seeds at once (half the CPU cores) and keeps the plan
+The app runs the search (ruin and recreate) from up to 8 random seeds at once (half the CPU cores) and keeps the plan
 with the fewest orders left out, then the shortest. Waiting time stays the same because the runs are
 independent. Measured on the simulated 60-order Jaipur day, 4 s per run, 8 repeats:
 

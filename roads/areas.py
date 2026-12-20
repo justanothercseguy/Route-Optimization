@@ -34,6 +34,12 @@ FULL_KM2 = 300
 MIN_KM = 4             # a map reaches at least this far from its middle, even for one kitchen
 FAR_KM = 80           # an order further than this from every kitchen is most likely a mistake
 RETRY_S = 60          # wait this long before asking the map servers again after a failure
+# Limits for small servers (Render free = 512 MB RAM). 0 = no limit.
+MAX_AREA_KM2 = float(os.environ.get("MAX_AREA_KM2", "0"))       # biggest map we will download
+MAX_GRAPH_NODES = int(os.environ.get("MAX_GRAPH_NODES", "0"))   # biggest road graph we will keep
+
+# Filled in by the API to keep maps in the database as well: (relative name, bytes) -> None.
+STORE = {"save": None}
 
 Pt = tuple[float, float]
 
@@ -104,8 +110,15 @@ def _read(p: Path):
 
 def _write(p: Path, data) -> None:
     tmp = p.with_suffix(".tmp")  # never leave a half-written file behind
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    raw = json.dumps(data, ensure_ascii=False)
+    tmp.write_text(raw, encoding="utf-8")
     os.replace(tmp, p)
+    save = STORE["save"]
+    if save and p.parent.parent == DATA and p.parent.name != "joined":
+        try:
+            save(f"{p.parent.name}/{p.name}", raw.encode("utf-8"))
+        except Exception:  # noqa: BLE001 - the map still works from disk
+            pass
 
 
 def areas() -> list[dict]:
@@ -218,8 +231,12 @@ def _download(key: str, points: list[Pt], box: Box, streets: list[Box]) -> None:
             names["streets"] = streetmap.street_names(ways)
             _write(d / "names.json", names)
             graph = streetmap.build_graph(ways)
+            del ways  # free memory before writing
             if len(graph["nodes"]) < 2:
                 raise RuntimeError("there are no streets on the map here")
+            if MAX_GRAPH_NODES and len(graph["nodes"]) > MAX_GRAPH_NODES:
+                raise RuntimeError("this area has too many streets for the free server; "
+                                   "routes use distance estimates instead")
             _write(d / "graph.json", graph)
             _write(d / "meta.json", {**meta, "streets": streets})
         job["status"] = "ready"
@@ -260,6 +277,11 @@ def prepare(kitchens: list[Pt], points: list[Pt], wait: bool = False) -> dict:
         least = box_around([((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)], MIN_KM)
         box = tuple(round(x, 4) for x in (min(b[0], least[0]), min(b[1], least[1]), max(b[2], least[2]), max(b[3], least[3])))
         streets = [tuple(round(x, 4) for x in b) for b in street_boxes(g, box)]
+        if MAX_AREA_KM2 and sum(km2(b) for b in streets) > MAX_AREA_KM2:
+            state = {"status": "failed", "step": None, "city": None,
+                     "error": "orders are spread over too big an area for the free server's map; "
+                              "routes use distance estimates instead"}
+            continue
         key = _key(box, streets)
         with _lock:
             job = _jobs.get(key)

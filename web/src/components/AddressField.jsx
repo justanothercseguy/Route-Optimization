@@ -15,7 +15,8 @@ export default function AddressField({ label, value, onChange, onFound, near, an
   // Autocomplete with the street and area names around the kitchen.
   useEffect(() => {
     clearTimeout(timer.current);
-    if (found || value.trim().length < 2) { setSuggest({ suggestions: [], did_you_mean: null }); return; }
+    // A kitchen can be in any city, so the area names around the old kitchen don't help there.
+    if (found || anywhere || value.trim().length < 2) { setSuggest({ suggestions: [], did_you_mean: null }); return; }
     timer.current = setTimeout(() => api.localities(value, near).then(setSuggest).catch(() => {}), 250);
     return () => clearTimeout(timer.current);
   }, [value, found]);

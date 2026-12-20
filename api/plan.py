@@ -35,7 +35,7 @@ class Order(BaseModel):
 
 
 class Kitchen(Point):
-    vehicles: int = Field(1, ge=1, le=200)
+    vehicles: int = Field(1, ge=1, description="vehicles available here (an upper limit set by the user)")
 
 
 class PlanRequest(BaseModel):
@@ -44,7 +44,8 @@ class PlanRequest(BaseModel):
     extra_kitchens: list[Kitchen] = Field([], description="more kitchens, each with its own scooters; "
                                                           "`depot` and `vehicles` are the first one")
     orders: list[Order]
-    vehicles: int = Field(3, ge=1, le=200)
+    vehicles: int = Field(3, ge=1, description="vehicles available: the plan uses at most this many")
+    vehicle_name: str = Field("scooter", min_length=1, max_length=30, description="what they are, e.g. scooter, van")
     capacity: float = Field(25, gt=0)
     speed_kmh: float = Field(20, gt=0)
     day_start: str = "09:00"
@@ -53,7 +54,7 @@ class PlanRequest(BaseModel):
     reload_min: float = Field(10, ge=0, description="minutes at the depot between two trips")
     detour_factor: float = Field(1.3, ge=1.0, description="road km ≈ straight-line km × factor")
     traffic_aware: bool = Field(True, description="use time-of-day traffic (rush hours) when planning")
-    algo: str = "savings+ls+sa"
+    algo: str = "savings+ls+rr"
     time_limit: float = Field(2.0, gt=0, le=60)
     seed: int = 1
 
@@ -210,7 +211,16 @@ def solve_plan(plan: PlanRequest, conditions: dict | None, algo: str | None = No
         inst = build_instance(p, conditions)
         index = {o.id: i + 1 for i, o in enumerate(p.orders)} | {DEPOT_ID: 0}
         initial = None if first is None else {"routes": [[index[s] for s in r if s in index] for r in first]}
-        return p, inst, solve_best(inst, algo or plan.algo, plan.time_limit, plan.seed, initial)
+        if (algo or plan.algo) == "ortools":  # second yardstick only, see api/ortools_baseline.py
+            from api import ortools_baseline
+            return p, inst, ortools_baseline.solve(inst, plan.time_limit)
+        sol = solve_best(inst, algo or plan.algo, plan.time_limit, plan.seed, initial)
+        # Second, independent check of the finished plan: the Python validator replays every
+        # scooter's day (travel, waiting, windows, boxes, reloads, shift end) without sharing any
+        # code with the C++ solver. Left-out orders are reported separately, not as errors.
+        _, errs, _ = validate(inst, sol["routes"])
+        sol["python_check"] = [e for e in errs if not (e.startswith("customer") and e.endswith("0 times"))]
+        return p, inst, sol
 
     def left(parts) -> set[str]:
         return {i for _, _, s in parts if s for i in s["unassigned"]}
@@ -234,7 +244,10 @@ def solve_plan(plan: PlanRequest, conditions: dict | None, algo: str | None = No
               "distance": sum(s["distance"] for s in sols), "vehicles": sum(s["vehicles"] for s in sols),
               "feasible": all(s["feasible"] for s in sols), "errors": [e for s in sols for e in s["errors"]],
               "unassigned": [i for s in sols for i in s["unassigned"]],
-              "algorithm": sols[0]["algorithm"], "runtime_ms": max(s["runtime_ms"] for s in sols)}
+              "algorithm": sols[0]["algorithm"], "runtime_ms": max(s["runtime_ms"] for s in sols),
+              "checks": {"engine_errors": [e for s in sols for e in s["errors"] if not e.endswith("is not visited")],
+                         "python_errors": [e for s in sols for e in s.get("python_check", [])],
+                         "python_ran": all("python_check" in s for s in sols)}}
     if explain:  # which orders were left out and why, and what would fix it
         merged["left_out"], merged["suggestions"] = [], []
         for _, p, inst, s in done:
@@ -340,7 +353,10 @@ def unassigned_orders(plan: PlanRequest, inst: dict, routes: list[dict]) -> list
     for i, o in enumerate(plan.orders, start=1):
         if o.id in planned:
             continue
-        if o.demand > plan.capacity:
+        if (o.window_end and to_min(o.window_end) < to_min(plan.day_start)) or \
+                (o.window_start and to_min(o.window_start) > to_min(plan.day_end)):
+            why = "outside_shift"
+        elif o.demand > plan.capacity:
             why = "too_big"
         elif any(not e.startswith("customer") for e in validate(inst, [[i]])[1]):
             why = "unreachable"
@@ -358,12 +374,13 @@ def suggest_fixes(plan: PlanRequest, inst: dict, unassigned: list[dict]) -> list
     hopeless = {u["id"] for u in unassigned if u["reason"] != "no_time"}
     if len(hopeless) == len(unassigned):
         return []
-    trials = [("scooters", f"add {k} more scooter{'s' if k > 1 else ''}", {"vehicles": plan.vehicles + k})
+    v = plan.vehicle_name.lower()
+    trials = [("scooters", f"add {k} more {v}{'s' if k > 1 else ''}", {"vehicles": plan.vehicles + k})
               for k in (1, 2, 3)]
     for extra in EXTRA_SHIFT_MIN:
         end = to_min(plan.day_end) + extra
         if end < 24 * 60:
-            trials.append(("shift", f"let scooters come back by {to_hhmm(end)}", {"extend-shift": extra}))
+            trials.append(("shift", f"let the {v}s come back by {to_hhmm(end)}", {"extend-shift": extra}))
     for f in (1.5, 2):
         cap = math.ceil(plan.capacity * f)
         trials.append(("capacity", f"carry {cap} per trip instead of {plan.capacity:g}", {"capacity": cap}))
@@ -401,7 +418,7 @@ def replan_live(plan: PlanRequest, routes: list[dict], now_min: float, done_ids:
             lambda kr: _replan_scooter(subs[kr[1]["kitchen"]], kr[1], now, done_ids, positions.get(kr[0]), conditions,
                                        time_limit, solve_fn), enumerate(routes)))
     sol = _live_solution([det for det, _, _ in results], max((ms for *_, ms in results), default=0.0))
-    sol["errors"] = [f"scooter {k + 1}: some deliveries will be late" for k, (_, late, _) in enumerate(results) if late]
+    sol["errors"] = [f"{plan.vehicle_name.lower()} {k + 1}: some deliveries will be late" for k, (_, late, _) in enumerate(results) if late]
     sol["feasible"] = not sol["errors"]
     return sol
 
@@ -506,13 +523,13 @@ def measure_day(plan: PlanRequest, sol: dict, conditions: dict | None) -> None:
 
 def _best(inst: dict, initial: dict, time_limit: float, solve_fn) -> tuple[dict, bool, float]:
     """(best one-scooter solution, was lateness needed, solver time)."""
-    cands = [solve_fn(inst, "initial+ls+sa", time_limit, initial=initial),
-             solve_fn(inst, "regret3+ls+sa", time_limit)]
+    cands = [solve_fn(inst, "initial+ls+rr", time_limit, initial=initial),
+             solve_fn(inst, "regret3+ls+rr", time_limit)]
     ok = [c for c in cands if c["feasible"] and c["vehicles"] == 1]
     late = not ok
     if late:  # someone will be late whatever we do: minimise distance, flag lateness
         relaxed = dict(inst, nodes=[dict(n, due=1e9) for n in inst["nodes"]])
-        ok = [solve_fn(relaxed, "initial+ls+sa", time_limit, initial=initial)]
+        ok = [solve_fn(relaxed, "initial+ls+rr", time_limit, initial=initial)]
         cands += ok
     return min(ok, key=lambda c: c["distance"]), late, sum(c.get("runtime_ms", 0.0) for c in cands)
 

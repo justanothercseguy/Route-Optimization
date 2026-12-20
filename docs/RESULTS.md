@@ -54,26 +54,34 @@ Held–Karp runtime (ms) by number of stops — note the 2ⁿ growth:
 |  14 |         9.67 |
 |  15 |        20.15 |
 
-## Amazon Last Mile: our routes vs what drivers actually drove
+## Amazon Last Mile: our planner vs Google OR-Tools vs the real driver
 
-Source: `amazon_20261218_114754.csv`
+Each planner gets only what the app gets for any business: the stops, the station, Amazon's travel-time matrix, per-stop service times, delivery time windows and van capacity. **Neither planner ever sees the driver's order**; both build the route from scratch with one CPU thread and 2 seconds. All three routes (ours, OR-Tools, the driver's actual sequence) are then driven the same way and scored on the same matrix.
 
-Realistic setting: Amazon's own travel-time matrix, per-stop service times, package delivery time windows and van capacity. Both orders are scored the same way. Lateness is measured against the original windows.
+Routes: 240 'High'-quality routes. A fixed hash of the route id puts about 1 in 4 in a *tuning* set (used while improving the solver) and the rest in a *held-out* set, which was only run for the final numbers below.
 
-|   routes |   mean_stops |   mean_stops_with_window |   routes_ours_fully_on_time |   routes_driver_fully_on_time |   late_stops_driver_total |   late_stops_ours_total |   capacity_relaxed_routes |
-|---------:|-------------:|-------------------------:|----------------------------:|------------------------------:|--------------------------:|------------------------:|--------------------------:|
-|   100.00 |       137.05 |                     9.99 |                       99.00 |                         86.00 |                     19.00 |                    1.00 |                      0.00 |
+|                                 | tuning set, before (annealing)   | tuning set, after (ruin and recreate)   | HELD-OUT, before (annealing)   | HELD-OUT, after (ruin and recreate)   |
+|:--------------------------------|:---------------------------------|:----------------------------------------|:-------------------------------|:--------------------------------------|
+| routes                          | 66                               | 66                                      | 174                            | 174                                   |
+| mean stops                      | 135.6                            | 135.6                                   | 140.9                          | 140.9                                 |
+| ours vs driver, travel %        | 12.02                            | 13.05                                   | 10.66                          | 11.62                                 |
+| ortools vs driver, travel %     | 9.35                             | 9.4                                     | 7.95                           | 7.98                                  |
+| ours vs OR-Tools, travel %      | 2.92                             | 4.0                                     | 2.93                           | 3.94                                  |
+| ours shorter than OR-Tools on   | 58/66                            | 65/66                                   | 161/174                        | 173/174                               |
+| late stops driver               | 12                               | 12                                      | 25                             | 25                                    |
+| late stops ours                 | 0                                | 0                                       | 0                              | 0                                     |
+| late stops ortools              | 20                               | 20                                      | 1                              | 1                                     |
+| windows relaxed (ours/OR-Tools) | 0/2                              | 0/2                                     | 0/1                            | 0/1                                   |
 
-Travel time vs the driver (positive = ours shorter): mean **11.72%**, median 10.58%, min -1.57%, max 26.33%; ours shorter on 99 of 100 routes.
+Sources: `amazon_system_holdout_savings-ls-rr_20261220_104542.csv`, `amazon_system_holdout_savings-ls-sa_20261220_104545.csv`, `amazon_system_tune_savings-ls-rr_20261220_103913.csv`, `amazon_system_tune_savings-ls-sa_20261220_102119.csv`.
 
-Total route time incl. service and waiting: mean **3.35%** shorter.
+Held-out, after: total route time (travel + service + waiting) is 2.90% shorter than the drivers' in sum; median travel-time gain vs the driver 11.04%, vs OR-Tools 3.76%.
 
-| mode                    |   count |   mean |   std |   min |   25% |   50% |   75% |   max |
-|:------------------------|--------:|-------:|------:|------:|------:|------:|------:|------:|
-| never-later-than-driver |    2.00 |   8.10 |  3.08 |  5.93 |  7.01 |  8.10 |  9.19 | 10.28 |
-| on-time                 |   98.00 |  11.79 |  5.42 | -1.57 |  7.75 | 10.71 | 15.13 | 26.33 |
+Positive % = ours (or OR-Tools) is shorter than the base. Late stops are counted against Amazon's original windows. "Windows relaxed" = routes where no on-time order was found, so the planner moved every deadline later by the same step until it found one (a rule that uses nothing about the driver).
 
-For reference, the earlier *simplified* run (shortest tour only: no windows, no service times, no capacity; `amazon_simple_20261218_105727.csv`) gave a mean of 11.70% on 100 routes. The realistic numbers above are the ones to quote.
+**What this does and does not show.** It shows how good the planner is at the optimisation problem it is given, against a standard industrial solver on equal terms. It does not show that drivers would save this much time on the road: the matrix is Amazon's estimate, and drivers also plan for parking, building access, safety, customer habits and other things that are not in the data. The drivers' order was produced with that knowledge; ours was not.
+
+Older Amazon runs (`results/superseded/`) started our search from the driver's own order. They measured how much a given order can be rearranged, not what the planner builds on its own, so they are no longer reported.
 
 
 ## Traffic-aware vs static plans (simulated)

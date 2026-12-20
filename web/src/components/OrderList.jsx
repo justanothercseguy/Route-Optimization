@@ -4,8 +4,9 @@ import { colorOf, isDelivered } from "../lib/orders.js";
 
 const FILTERS = [["all", "All"], ["move", "On the way"], ["plan", "Scheduled"], ["ok", "Delivered"], ["no", "Doesn't fit"]];
 const REASON = {
-  no_time: "Not enough time in the shift", too_big: "More boxes than a scooter carries",
+  no_time: "Not enough time in the shift", too_big: "More boxes than one vehicle carries",
   unreachable: "Can't be reached inside its time slot",
+  outside_shift: "Its delivery time is outside the shift",
 };
 
 // Where each order is at plan time t. "On the way" = its trip has left the kitchen.

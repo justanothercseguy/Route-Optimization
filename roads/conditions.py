@@ -25,7 +25,7 @@ LEARN_RATE = 0.3            # weight of a new observation in the moving average
 MIN_FACTOR, MAX_FACTOR = 0.5, 5.0
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=2)  # road graphs are big: keep few in memory (512 MB servers)
 def _load(path: str, _mtime: float):
     g = json.loads(Path(path).read_text())
     nodes = g["nodes"]
@@ -38,7 +38,7 @@ def load_graph(graph: Path | None):
     return _load(str(graph), Path(graph).stat().st_mtime) if graph else None
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=2)
 def _node_at(path: str, mtime: float) -> dict[tuple[float, float], int]:
     return {(round(n[0], 6), round(n[1], 6)): i for i, n in enumerate(_load(path, mtime)[0])}
 
@@ -108,6 +108,38 @@ def nearest_edge(lat: float, lon: float, graph: Path | None) -> dict | None:
     if best:
         best["two_way"] = bool(has_reverse)
     return best
+
+
+def parallel_edges(edge: dict, graph: Path | None, within_m: float = 30.0) -> list[dict]:
+    """The other half of a divided road: one-way pieces running the opposite way alongside the
+    one-way `edge` (within `within_m` of its middle). A divided road is two one-way roads in OpenStreetMap, one
+    per direction; blocking the road means blocking both. Brute force O(E), like nearest_edge."""
+    g = load_graph(graph)
+    if not g or edge.get("two_way"):  # a two-way street has no separate other half
+        return []
+    nodes, edges, _ = g
+    (a, b) = edge["line"]
+    lat, lon = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+    kx, ky = 111320 * math.cos(math.radians(lat)), 110540
+    ex, ey = (b[1] - a[1]) * kx, (b[0] - a[0]) * ky
+    el = math.hypot(ex, ey) or 1.0
+    out, seen = [], {(edge["u"], edge["v"]), (edge["v"], edge["u"])}
+    for u, v, w, _cls in edges:
+        if (u, v) in seen:
+            continue
+        ax, ay = (nodes[u][1] - lon) * kx, (nodes[u][0] - lat) * ky
+        bx, by = (nodes[v][1] - lon) * kx, (nodes[v][0] - lat) * ky
+        dx, dy = bx - ax, by - ay
+        L = math.hypot(dx, dy)
+        if L == 0 or (dx * ex + dy * ey) / (L * el) > -0.9 or (v, u) in g[2]:
+            continue  # only a one-way piece running the opposite way: the other carriageway
+        t = max(0.0, min(1.0, -(ax * dx + ay * dy) / (L * L)))
+        if math.hypot(ax + t * dx, ay + t * dy) > within_m:
+            continue
+        seen |= {(u, v), (v, u)}
+        out.append({"u": u, "v": v, "length_m": w, "line": [nodes[u], nodes[v]],
+                    "two_way": (v, u) in g[2]})
+    return out
 
 
 def build_modifiers(events: list[dict], learned: list[dict], traffic: dict | None = None,

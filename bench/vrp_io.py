@@ -86,7 +86,7 @@ def solve_best(instance: dict, algo: str, time_limit: float, seed: int = 1, init
     Simulated annealing can end in a poor valley on an unlucky seed. Independent runs use the
     other CPU cores, so the waiting time stays the same. Best = fewest orders left out, then
     shortest. Without annealing every seed gives the same answer, so one run is enough."""
-    if "sa" not in algo.split("+"):
+    if not {"sa", "rr"} & set(algo.split("+")):
         return solve(instance, algo, time_limit, seed, initial)
     n = starts or max(1, min(8, (os.cpu_count() or 1) // 2))
     sols = solve_variants(instance, [{"seed": seed + i} for i in range(n)], algo, time_limit, initial=initial, workers=n)

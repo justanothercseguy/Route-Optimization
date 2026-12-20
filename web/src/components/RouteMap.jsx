@@ -22,6 +22,12 @@ const scooterIcon = (color, n) => L.divIcon({
   html: `<div class="scooter" style="background:${color};box-shadow:0 0 0 6px ${color}44,0 0 22px ${color}">${n}</div>`,
 });
 
+// A clear sign on a blocked (red, no-entry) or slow (amber, "!") road, at the middle of the street piece.
+const roadIcon = (closed) => L.divIcon({
+  className: "", iconSize: [26, 26], iconAnchor: [13, 13],
+  html: `<div style="width:26px;height:26px;border-radius:50%;background:${closed ? "#e02424" : "#f5b83d"};border:3px solid #fff;box-shadow:0 1px 6px #0008;display:grid;place-items:center;color:${closed ? "#fff" : "#000"};font:700 15px/1 sans-serif">${closed ? "&#8212;" : "!"}</div>`,
+});
+
 function Clicks({ onClick }) {
   useMapEvents({ click: (e) => onClick(e.latlng) });
   return null;
@@ -91,6 +97,12 @@ export default function RouteMap({ homes, fitHomes = true, colors, vehicle = "Sc
         <Polyline key={ev.id} positions={ev.line} pathOptions={{ color: ev.kind === "closed" ? "#ff4d4d" : "#f5b83d", weight: 9, opacity: 0.9 }}>
           <Popup>{ev.kind === "closed" ? "Road blocked" : `Slow road (${ev.factor}× slower)`}</Popup>
         </Polyline>
+      ))}
+      {roadEvents?.filter((ev) => !ev.note?.startsWith("pair:")).map((ev) => (
+        <Marker key={`sign${ev.id}`} zIndexOffset={1200} icon={roadIcon(ev.kind === "closed")}
+          position={[(ev.line[0][0] + ev.line[ev.line.length - 1][0]) / 2, (ev.line[0][1] + ev.line[ev.line.length - 1][1]) / 2]}>
+          <Popup>{ev.kind === "closed" ? "Road blocked" : `Slow road (${ev.factor}× slower)`}</Popup>
+        </Marker>
       ))}
       <Stops orders={orders} stops={stops} delivered={delivered} left={left} focus={focus} colors={colors} vehicle={vehicle} onStop={onStop} />
       {homes.map((h, i) => <Marker key={`${i}${h.name}`} position={[h.lat, h.lon]} icon={icons[i]} zIndexOffset={500} />)}

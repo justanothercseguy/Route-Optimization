@@ -1,6 +1,6 @@
 import { useState } from "react";
 import Icon from "./Icons.jsx";
-import { colorOf } from "../lib/orders.js";
+import { colorOf, vehicleOfPlan } from "../lib/orders.js";
 
 const clockNow = () => new Date().toTimeString().slice(0, 5);
 const mapsLink = (s) => `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}`;
@@ -46,7 +46,7 @@ export default function DriverView({ result, driver, setDriver, onCancel, onRepo
         {finished > 0 && <button className="btn" onClick={() => onSendTimes(k, done)}>Send my {finished} delivery times</button>}
       </div>
       <section className="card">
-        <div className="row between wrap"><h2>Scooter {k + 1}{result.kitchens?.length > 1 ? `, ${r.kitchen_name}` : ""}</h2>
+        <div className="row between wrap"><h2>{vehicleOfPlan(result.plan).one} {k + 1}{result.kitchens?.length > 1 ? `, ${r.kitchen_name}` : ""}</h2>
           <span className="muted small">Leave {r.start}, back {r.return}. {r.trips} {r.trips === 1 ? "trip" : "trips"}, {r.distance_km} km</span></div>
         {r.stops.map((s, i) => {
           const reload = r.reloads?.find((x) => x.before_stop === i);

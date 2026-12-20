@@ -85,9 +85,9 @@ export default function AmazonView() {
         <div className="row between wrap" style={{ gap: 16 }}>
           <div style={{ maxWidth: 620 }}>
             <h2>Can we beat a real Amazon driver?</h2>
-            <p className="muted">These are real delivery days from 2018. Our planner gets the same stops, packages, time slots and driving times the driver had.</p></div>
-          {all && <div><b className="num good" style={{ fontSize: 30, lineHeight: 1.1 }}>{all.less_driving_pct}%</b>
-            <div className="muted small">less driving on average,<br />better on {all.better_on} of {all.routes} real routes</div></div>}
+            <p className="muted">These are real delivery days from 2018. Our planner gets the same stops, packages, time slots and driving times the driver had, and builds its route from scratch: it never sees the order the driver chose.</p></div>
+          {all && <div><b className="num good" style={{ fontSize: 30, lineHeight: 1.1 }}>{all.ours_vs_ortools_pct}%</b>
+            <div className="muted small">less driving than Google OR-Tools<br />(same stops, same 2 s), better on {all.better_than_ortools} of {all.routes} routes</div></div>}
         </div>
         <div className="chips" style={{ marginTop: 14 }}>{cities.map((c) => <button key={c} className={`chip ${c === city ? "on" : ""}`} onClick={() => pickCity(c)}>{c}</button>)}</div>
         <div className="chips" style={{ marginTop: 8 }}>{routes.filter((r) => r.city === city).map((r) => (
@@ -114,13 +114,15 @@ export default function AmazonView() {
       )}
       {summary.length > 0 && (
         <section className="card">
-          <h2>All {all.routes} routes we tested</h2>
+          <h2>All {all.routes} routes in the test</h2>
+          <p className="muted small">Each route was planned from scratch by our planner and by Google OR-Tools, each with one CPU thread and 2 seconds, and compared with what the driver actually drove. These {all.routes} routes were held back: the planner was tuned on other routes, never on these.</p>
           <div style={{ overflowX: "auto" }}><table className="data num">
-            <thead><tr><th>City</th><th>Routes</th><th>Average stops</th><th>Less driving</th><th>Shorter day</th><th>We were better on</th><th>Late: driver</th><th>Late: our plan</th></tr></thead>
-            <tbody>{summary.map((r) => <tr key={r.city} style={r === all ? { fontWeight: 600 } : undefined}><td>{r.city}</td><td>{r.routes}</td><td>{r.stops}</td><td>{r.less_driving_pct}%</td><td>{r.shorter_day_pct}%</td><td>{r.better_on} of {r.routes}</td><td>{r.driver_late}</td><td>{r.ours_late}</td></tr>)}</tbody>
+            <thead><tr><th>City</th><th>Routes</th><th>Average stops</th><th>Less driving than OR-Tools</th><th>Better than OR-Tools on</th><th>Less driving than the driver</th><th>OR-Tools vs the driver</th><th>Shorter whole day</th><th>Late: driver / OR-Tools / ours</th></tr></thead>
+            <tbody>{summary.map((r) => <tr key={r.city} style={r === all ? { fontWeight: 600 } : undefined}><td>{r.city}</td><td>{r.routes}</td><td>{r.stops}</td><td>{r.ours_vs_ortools_pct}%</td><td>{r.better_than_ortools} of {r.routes}</td><td>{r.ours_vs_driver_pct}%</td><td>{r.ortools_vs_driver_pct}%</td><td>{r.shorter_day_pct}%</td><td>{r.driver_late} / {r.ortools_late} / {r.ours_late}</td></tr>)}</tbody>
           </table></div>
           <p className="muted small" style={{ marginTop: 12 }}>
-            To be fair to the drivers: driving times are Amazon's estimates, and drivers also think about parking, building entrances and safety, which the data doesn't show.
+            To be fair to the drivers: "less driving" is on paper. Driving times are Amazon's estimates, and drivers also think about parking, building entrances, safety and customer habits, which the data doesn't show. The comparison with OR-Tools is the like-for-like one: same data, same rules, same time.
+            Source: {all.source}.
             The whole day shrinks less than the driving does, because most of it is spent handing over packages. The routes you can open here are simply the first three per city in Amazon's file, not our best ones.
             Amazon moved the locations slightly for privacy. Data: 2021 Amazon Last Mile Routing Research Challenge, CC BY-NC 4.0.</p>
         </section>

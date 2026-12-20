@@ -29,6 +29,7 @@ export const api = {
   localities: (q, near) => call(`/localities?q=${encodeURIComponent(q)}${near?.[0] ? `&lat=${near[0][0]}&lon=${near[0][1]}` : ""}`),
   geocode: (address, near = [], anywhere = false) => call("/geocode", { method: "POST", body: JSON.stringify({ address, near, anywhere }) }),
   prepareArea: (kitchens, orders) => call("/areas/prepare", { method: "POST", body: JSON.stringify({ kitchens, orders }) }),
+  snapToRoads: (points) => call("/roads/snap", { method: "POST", body: JSON.stringify({ points }) }),
   nearestRoad: (lat, lon) => call(`/roads/nearest?lat=${lat}&lon=${lon}`),
   addRoadEvent: (body) => call("/roads/events", { method: "POST", body: JSON.stringify(body) }),
   roadEvents: () => call("/roads/events"),

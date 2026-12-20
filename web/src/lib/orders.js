@@ -56,17 +56,19 @@ export function toCsv(orders) {
   )].join("\n");
 }
 
-// SIMULATED sample: 60 tiffin orders with lunch windows, within about 2.5 km of the kitchen.
-export function sampleOrders(home, n = 60, seed = 7) {
-  const wide = 0.05 * Math.cos((26.853 * Math.PI) / 180) / Math.max(0.05, Math.cos((home.lat * Math.PI) / 180));
+// SIMULATED sample: 60 tiffin orders within about 2.5 km of the kitchen, in whatever city it is. Their one-hour
+// delivery slots start in the first 45 minutes of the shift (dayStart, "HH:MM").
+export function sampleOrders(home, dayStart = "12:00", n = 60, seed = 7) {
+  // 0.05° of latitude is about 5.5 km; the same ground width in longitude shrinks with cos(latitude).
+  const wide = 0.05 / Math.max(0.05, Math.cos((home.lat * Math.PI) / 180));
   let s = seed;
   const rnd = () => ((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648);
-  const starts = ["12:00", "12:00", "12:15", "12:30", "12:45"];
   const add = (hhmm, m) => {
     const [h, mm] = hhmm.split(":").map(Number);
-    const t = h * 60 + mm + m;
+    const t = Math.min(h * 60 + mm + m, 23 * 60 + 59);
     return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
   };
+  const starts = [0, 0, 15, 30, 45].map((m) => add(dayStart, m));
   return Array.from({ length: n }, (_, i) => {
     const st = starts[Math.floor(rnd() * starts.length)];
     return {
@@ -83,7 +85,23 @@ export function sampleOrders(home, n = 60, seed = 7) {
   });
 }
 
-// Scooter colours, in fixed order (checked for colour-blind separation on dark and light).
+// Vehicle types. The numbers are only typical STARTING values (assumed, not measured): the owner
+// changes boxes per trip, speed and km per litre to match their own vehicles.
+export const VEHICLES = {
+  scooter: { one: "Scooter", many: "scooters", capacity: 25, speed_kmh: 20, mileage: 45, fuel: true },
+  motorbike: { one: "Motorbike", many: "motorbikes", capacity: 30, speed_kmh: 22, mileage: 40, fuel: true },
+  bicycle: { one: "Bicycle", many: "bicycles", capacity: 10, speed_kmh: 12, mileage: 0, fuel: false },
+  auto: { one: "Auto", many: "autos", capacity: 60, speed_kmh: 18, mileage: 25, fuel: true },
+  car: { one: "Car", many: "cars", capacity: 60, speed_kmh: 22, mileage: 15, fuel: true },
+  van: { one: "Van", many: "vans", capacity: 150, speed_kmh: 20, mileage: 10, fuel: true },
+  truck: { one: "Truck", many: "trucks", capacity: 400, speed_kmh: 18, mileage: 6, fuel: true },
+  other: { one: "Vehicle", many: "vehicles", capacity: 25, speed_kmh: 20, mileage: 20, fuel: true },
+};
+export const vehicleOf = (type) => VEHICLES[type] ?? VEHICLES.scooter;
+// The vehicle a saved plan was made with (plans from before vehicle types were scooters).
+export const vehicleOfPlan = (plan) => Object.values(VEHICLES).find((v) => v.one.toLowerCase() === (plan?.vehicle_name ?? "scooter").toLowerCase()) ?? VEHICLES.other;
+
+// Vehicle colours, in fixed order (checked for colour-blind separation on dark and light).
 // The scooter number is always shown next to the colour.
 export const ROUTE_COLORS = ["#e8711a", "#3987e5", "#199e70", "#9085e9", "#c98500", "#d55181", "#008300", "#e66767"];
 export const colorOf = (k) => ROUTE_COLORS[k % ROUTE_COLORS.length];

@@ -65,8 +65,9 @@ def routes():
 
 @router.get("/summary")
 def summary():
-    """The latest 100-route benchmark (results/amazon_2*.csv), per city and in total."""
-    files = sorted((REPO_ROOT / "results").glob("amazon_2*.csv"))
+    """The fair from-scratch test (bench/evaluate_amazon.py) on the held-out routes: our planner
+    vs Google OR-Tools vs the real driver, per city and in total. Newest run of the default solver."""
+    files = sorted((REPO_ROOT / "results").glob("amazon_system_holdout_savings-ls-rr_*.csv"))
     if not files:
         return []
     with files[-1].open(encoding="utf-8") as f:
@@ -75,11 +76,15 @@ def summary():
     def line(name: str, group: list[dict]) -> dict:
         n = len(group)
         mean = lambda k: round(sum(float(r[k]) for r in group) / n, 1)  # noqa: E731
-        return {"city": name, "routes": n, "stops": round(mean("stops")), "less_driving_pct": mean("improvement_pct"),
-                "shorter_day_pct": mean("total_time_improvement_pct"),
-                "better_on": sum(float(r["improvement_pct"]) > 0 for r in group),
+        day = lambda who: sum(float(r[f"{who}_total_s"]) for r in group)  # noqa: E731
+        return {"city": name, "routes": n, "stops": round(mean("stops")),
+                "ours_vs_driver_pct": mean("ours_vs_driver_pct"), "ortools_vs_driver_pct": mean("ortools_vs_driver_pct"),
+                "ours_vs_ortools_pct": mean("ours_vs_ortools_pct"),
+                "better_than_ortools": sum(float(r["ours_vs_ortools_pct"]) > 0 for r in group),
+                "shorter_day_pct": round(100 * (day("driver") - day("ours")) / day("driver"), 1),
                 "driver_late": sum(int(r["driver_late_stops"]) for r in group),
-                "ours_late": sum(int(r["ours_late_stops"]) for r in group)}
+                "ours_late": sum(int(r["ours_late_stops"]) for r in group),
+                "ortools_late": sum(int(r["ortools_late_stops"]) for r in group), "source": files[-1].name}
 
     cities = [(name, [r for r in rows if r["station"].startswith(code)]) for code, name in CITIES.items()]
     return [line(name, g) for name, g in cities if g] + [line("All cities", rows)]
@@ -111,7 +116,7 @@ def _compare(route_id: str, seconds: float) -> dict:
     d = _load(route_id)
     inst, order = build_instance(route_id, d["route"], d["travel_times"], d["packages"])
     driver = actual_route(d["actual"], order)
-    res = plan_against_driver(inst, driver, "savings+ls+sa", seconds)
+    res = plan_against_driver(inst, driver, "savings+ls+rr", seconds)
     nodes, seqs, lines = inst["nodes"], [driver, res["route"]], [None, None]
     graph = DATA / "maps" / f"{route_id}.json"
     if graph.exists():
@@ -130,7 +135,7 @@ def _compare(route_id: str, seconds: float) -> dict:
                        "window": window(n)} for n in nodes[1:]],
             "driver": _route(d, inst, driver, res["driver"], lines[0]),
             "ours": _route(d, inst, res["route"], res["ours"], lines[1]),
-            "kept_driver_deadlines": res["mode"] != "on-time", "runtime_ms": res["runtime_ms"]}
+            "deadlines_relaxed_min": res["ours_relaxed_min"], "runtime_ms": res["runtime_ms"]}
 
 
 @router.get("/routes/{route_id}/compare")

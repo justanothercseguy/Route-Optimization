@@ -118,42 +118,63 @@ def quality_section() -> list[str]:
 
 
 def amazon_section() -> list[str]:
-    files = sorted(RESULTS.glob("amazon_2*.csv"))  # realistic runs (excludes amazon_simple_*)
-    out = []
-    if files:
-        p = files[-1]
-        df = pd.read_csv(p)
-        on_time = df[df["mode"] == "on-time"]
-        out.append(f"\n## Amazon Last Mile: our routes vs what drivers actually drove\n\nSource: `{p.name}`\n")
-        out.append(
-            "Realistic setting: Amazon's own travel-time matrix, per-stop service times, package "
-            "delivery time windows and van capacity. Both orders are scored the same way. "
-            "Lateness is measured against the original windows.\n")
-        summary = pd.DataFrame([{
-            "routes": len(df),
-            "mean_stops": df["stops"].mean(),
-            "mean_stops_with_window": df["stops_with_window"].mean(),
-            "routes_ours_fully_on_time": int((df["ours_late_stops"] == 0).sum()),
-            "routes_driver_fully_on_time": int((df["driver_late_stops"] == 0).sum()),
-            "late_stops_driver_total": int(df["driver_late_stops"].sum()),
-            "late_stops_ours_total": int(df["ours_late_stops"].sum()),
-            "capacity_relaxed_routes": int(df["capacity_relaxed"].sum()),
-        }])
-        out.append(md(summary))
-        out.append(f"\nTravel time vs the driver (positive = ours shorter): mean "
-                   f"**{df['improvement_pct'].mean():.2f}%**, median {df['improvement_pct'].median():.2f}%, "
-                   f"min {df['improvement_pct'].min():.2f}%, max {df['improvement_pct'].max():.2f}%; "
-                   f"ours shorter on {(df['improvement_pct'] > 0).sum()} of {len(df)} routes.\n")
-        out.append(f"Total route time incl. service and waiting: mean "
-                   f"**{df['total_time_improvement_pct'].mean():.2f}%** shorter.\n")
-        out.append(md(df.groupby("mode")["improvement_pct"].describe().reset_index()))
-    simple = sorted(RESULTS.glob("amazon_simple_*.csv"))
-    if simple:
-        ds = pd.read_csv(simple[-1])
-        out.append(f"\nFor reference, the earlier *simplified* run (shortest tour only: no windows, no "
-                   f"service times, no capacity; `{simple[-1].name}`) gave a mean of "
-                   f"{ds['improvement_pct'].mean():.2f}% on {len(ds)} routes. The realistic numbers above "
-                   f"are the ones to quote.\n")
+    """Amazon Last Mile, from scratch: our planner vs OR-Tools vs the driver (bench/evaluate_amazon.py)."""
+    def newest(split, algo):
+        files = sorted(RESULTS.glob(f"amazon_system_{split}_{algo}_*.csv"))
+        return files[-1] if files else None
+
+    after, before = newest("holdout", "savings-ls-rr"), newest("holdout", "savings-ls-sa")
+    if not after:
+        return []
+    out = ["\n## Amazon Last Mile: our planner vs Google OR-Tools vs the real driver\n",
+           "Each planner gets only what the app gets for any business: the stops, the station, "
+           "Amazon's travel-time matrix, per-stop service times, delivery time windows and van "
+           "capacity. **Neither planner ever sees the driver's order**; both build the route from "
+           "scratch with one CPU thread and 2 seconds. All three routes (ours, OR-Tools, the driver's "
+           "actual sequence) are then driven the same way and scored on the same matrix.\n",
+           "Routes: 240 'High'-quality routes. A fixed hash of the route id puts about 1 in 4 in a "
+           "*tuning* set (used while improving the solver) and the rest in a *held-out* set, which "
+           "was only run for the final numbers below.\n"]
+
+    def summary(path, label):
+        df = pd.read_csv(path)
+        row = {"planner run": label, "routes": len(df), "mean stops": round(df["stops"].mean(), 1)}
+        for who in ("ours", "ortools"):
+            row[f"{who} vs driver, travel %"] = round(df[f"{who}_vs_driver_pct"].mean(), 2)
+        row["ours vs OR-Tools, travel %"] = round(df["ours_vs_ortools_pct"].mean(), 2)
+        row["ours shorter than OR-Tools on"] = f"{int((df['ours_vs_ortools_pct'] > 0).sum())}/{len(df)}"
+        for who in ("driver", "ours", "ortools"):
+            row[f"late stops {who}"] = int(df[f"{who}_late_stops"].sum())
+        row["windows relaxed (ours/OR-Tools)"] = (f"{int((df['ours_relaxed_min'].fillna(1) != 0).sum())}/"
+                                                  f"{int((df['ortools_relaxed_min'].fillna(1) != 0).sum())}")
+        return row, df
+
+    rows = []
+    for path, label in [(newest("tune", "savings-ls-sa"), "tuning set, before (annealing)"),
+                        (newest("tune", "savings-ls-rr"), "tuning set, after (ruin and recreate)"),
+                        (before, "HELD-OUT, before (annealing)"), (after, "HELD-OUT, after (ruin and recreate)")]:
+        if path:
+            rows.append(summary(path, label)[0])
+    out.append(md(pd.DataFrame(rows).set_index("planner run").T.reset_index().rename(columns={"index": ""})))
+    _, df = summary(after, "")
+    out.append(f"\nSources: " + ", ".join(f"`{p.name}`" for p in sorted(RESULTS.glob("amazon_system_*.csv"))) + ".\n")
+    out.append(f"Held-out, after: total route time (travel + service + waiting) is "
+               f"{100 * (df['driver_total_s'] - df['ours_total_s']).sum() / df['driver_total_s'].sum():.2f}% "
+               f"shorter than the drivers' in sum; median travel-time gain vs the driver "
+               f"{df['ours_vs_driver_pct'].median():.2f}%, vs OR-Tools {df['ours_vs_ortools_pct'].median():.2f}%.\n")
+    out.append("Positive % = ours (or OR-Tools) is shorter than the base. Late stops are counted against "
+               "Amazon's original windows. \"Windows relaxed\" = routes where no on-time order was found, "
+               "so the planner moved every deadline later by the same step until it found one (a rule "
+               "that uses nothing about the driver).\n")
+    out.append("**What this does and does not show.** It shows how good the planner is at the "
+               "optimisation problem it is given, against a standard industrial solver on equal terms. "
+               "It does not show that drivers would save this much time on the road: the matrix is "
+               "Amazon's estimate, and drivers also plan for parking, building access, safety, "
+               "customer habits and other things that are not in the data. The drivers' order was "
+               "produced with that knowledge; ours was not.\n")
+    out.append("Older Amazon runs (`results/superseded/`) started our search from the driver's own "
+               "order. They measured how much a given order can be rearranged, not what the planner "
+               "builds on its own, so they are no longer reported.\n")
     return out
 
 

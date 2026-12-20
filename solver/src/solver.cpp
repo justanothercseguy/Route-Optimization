@@ -1,5 +1,6 @@
 #include "vrp/solver.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <random>
 #include <sstream>
@@ -8,6 +9,7 @@
 #include "vrp/construction/construction.hpp"
 #include "vrp/fleet_limit.hpp"
 #include "vrp/local_search/local_search.hpp"
+#include "vrp/metaheuristics/ruin_recreate.hpp"
 #include "vrp/metaheuristics/simulated_annealing.hpp"
 
 namespace vrp {
@@ -45,22 +47,38 @@ Solution improve(const Instance& inst, Solution s, const std::vector<std::string
     LocalSearchOptions ls;
     ls.neighbors = opt.neighbors;
     for (size_t i = 1; i < parts.size(); ++i) {
-        if (parts[i] != "ls" && parts[i] != "sa")
+        if (parts[i] != "ls" && parts[i] != "sa" && parts[i] != "rr")
             throw std::runtime_error("unknown improvement step: " + parts[i]);
         if (inst.size() <= 2) continue;
         if (parts[i] == "ls") {
             s = local_search(inst, s, ls, deadline, rng);
             info.history.emplace_back(ms(), s.distance(inst));
-        } else {
+            continue;
+        }
+        // Time-based steps (sa, rr) share what is left of the budget equally.
+        int timed_left = 0;
+        for (size_t j = i; j < parts.size(); ++j) timed_left += parts[j] == "sa" || parts[j] == "rr";
+        const double budget = std::max(0.01, (opt.time_limit_s - ms() / 1000.0) / timed_left);
+        std::vector<std::pair<double, double>> hist;
+        const double offset = ms();
+        if (parts[i] == "sa") {
             SAOptions sa;
             sa.ls = ls;
             sa.max_iterations = opt.sa_iterations;
-            sa.time_limit_s = std::max(0.01, opt.time_limit_s - ms() / 1000.0);
-            std::vector<std::pair<double, double>> hist;
-            const double offset = ms();
+            sa.time_limit_s = budget;
             s = simulated_annealing(inst, s, sa, rng, &hist);
-            for (auto& [t, d] : hist) info.history.emplace_back(offset + t, d);
+        } else {
+            RROptions rr;
+            rr.max_iterations = opt.sa_iterations;
+            rr.time_limit_s = budget;
+            // About a fifth of the stops per attempt, between 10 and 30 (tuned on the Amazon
+            // tuning split only; see docs/RESULTS.md).
+            rr.avg_removed = std::clamp(inst.size() / 5, 10, 30);
+            s = ruin_recreate(inst, s, rr, rng, &hist);
+            // Polish: ruin and recreate never tries 2-opt style reversals.
+            s = local_search(inst, s, ls, deadline + std::chrono::seconds(1), rng);
         }
+        for (auto& [t, d] : hist) info.history.emplace_back(offset + t, d);
     }
     return s;
 }

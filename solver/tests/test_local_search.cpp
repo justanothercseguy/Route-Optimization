@@ -62,6 +62,23 @@ TEST(SimulatedAnnealing, ValidAndReproducibleWithIterationBudget) {
     EXPECT_DOUBLE_EQ(a.solution.distance(inst), b.solution.distance(inst));
 }
 
+TEST(RuinRecreate, ValidReproducibleAndNotWorseThanItsStart) {
+    for (bool multi_trip : {false, true}) {
+        Instance inst = test::random_instance(60, 5, 120, 100);
+        inst.multi_trip = multi_trip;
+        SolveOptions o;
+        o.algo = "savings+ls+rr";
+        o.sa_iterations = 3000;  // iteration budget -> reproducible
+        o.time_limit_s = 30;
+        o.seed = 7;
+        SolveResult a = solve(inst, o), b = solve(inst, o);
+        EXPECT_TRUE(validate(inst, a.solution).ok);
+        EXPECT_DOUBLE_EQ(a.solution.distance(inst), b.solution.distance(inst));
+        o.algo = "savings+ls";
+        EXPECT_LE(a.solution.distance(inst), solve(inst, o).solution.distance(inst) + 1e-6);
+    }
+}
+
 TEST(Solver, ReoptimiseFromInitialSolution) {
     Instance inst = test::random_instance(25, 9, 200, 100);
     Solution partial{{{1, 2, 3}, {4, 5}}};  // pretend customers 6..25 were just added

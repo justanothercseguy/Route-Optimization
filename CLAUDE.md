@@ -302,6 +302,11 @@ Likely questions to prepare:
 - [x] M6 Amazon Last Mile — parser + evaluation, run on 100 High-score routes (see RESULTS.md).
 - [x] M7 Product — FastAPI + Postgres/SQLite + React/Leaflet, driver view, compare, re-optimise.
 - [x] Amazon re-run realistically (time windows, service times, capacity).
+- [x] Amazon evaluation rebuilt as a from-scratch test (2026-12-20): no planner sees the driver's
+      order; ours vs OR-Tools vs the driver, equal CPU (1 thread, 2 s); fixed tuning / held-out
+      split by route-id hash. Old driver-seeded runs moved to `results/superseded/`.
+- [x] Ruin and recreate (SISR-style) added and made the default search; tuned on the tuning
+      split only; before/after on the held-out split in RESULTS.md.
 - [x] Product for a business owner — order form with address autocomplete and auto-correct
       (OSM locality names, phonetic + edit distance, learns from confirmed pins), animated
       scooter playback, road-following route lines.

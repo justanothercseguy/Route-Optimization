@@ -6,7 +6,7 @@ import json
 import os
 from datetime import datetime, timezone
 
-from sqlalchemy import (JSON, Column, DateTime, Float, Integer, MetaData, String, Table, Text,
+from sqlalchemy import (JSON, Column, DateTime, Float, Integer, LargeBinary, MetaData, String, Table, Text,
                         and_, create_engine, insert, select, update)
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./route_optimizer.db")
@@ -74,8 +74,46 @@ road_speeds = Table(  # by position, so that they fit every downloaded map
 )
 
 
+# Downloaded street maps, gzipped. Free hosts (Render) wipe the disk on every restart, so the
+# maps are also kept here and written back to disk at start-up instead of downloading again.
+map_files = Table(
+    "map_files", meta,
+    Column("name", String(200), primary_key=True),  # e.g. "3f2a9c01b7de/graph.json"
+    Column("data", LargeBinary),
+    Column("updated_at", DateTime(timezone=True)),
+)
+
+
 def init_db() -> None:
     meta.create_all(engine)
+
+
+def save_map_file(name: str, raw: bytes) -> None:
+    import gzip
+    row = dict(name=name, data=gzip.compress(raw), updated_at=datetime.now(timezone.utc))
+    with engine.begin() as c:
+        if c.execute(select(map_files.c.name).where(map_files.c.name == name)).first():
+            c.execute(update(map_files).where(map_files.c.name == name).values(**row))
+        else:
+            c.execute(insert(map_files).values(**row))
+
+
+def restore_map_files(folder) -> int:
+    """Write every stored map file that is missing on disk. Returns how many were written."""
+    import gzip
+    from pathlib import Path
+    n = 0
+    with engine.connect() as c:
+        names = [r[0] for r in c.execute(select(map_files.c.name))]
+        for name in names:
+            out = Path(folder) / name
+            if out.exists():
+                continue
+            raw = c.execute(select(map_files.c.data).where(map_files.c.name == name)).scalar()
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(gzip.decompress(raw))
+            n += 1
+    return n
 
 
 def save_run(name, request, instance, solution, parent_id=None) -> int:

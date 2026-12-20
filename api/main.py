@@ -6,6 +6,8 @@ Docs at http://127.0.0.1:8000/docs
 """
 from __future__ import annotations
 
+import math
+
 import os
 import re
 import time
@@ -31,6 +33,15 @@ from bench import vrp_io
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     db.init_db()
+    # On a server with Postgres (Render's disk is wiped on every restart), street maps are also
+    # kept in the database and copied back to disk here. Locally the disk is enough.
+    if db.engine.dialect.name == "postgresql":
+        try:
+            areas.DATA.mkdir(parents=True, exist_ok=True)
+            print(f"restored {db.restore_map_files(areas.DATA)} map files from the database")
+        except Exception as e:  # noqa: BLE001 - maps can always be downloaded again
+            print(f"could not restore maps from the database: {e}")
+        areas.STORE["save"] = db.save_map_file
     for spelling, full in db.load_aliases():
         if spelling.startswith("w:"):  # learned word abbreviation, e.g. w:ngr -> nagar
             ABBREVIATIONS[spelling[2:]] = full
@@ -49,7 +60,9 @@ ALGORITHMS = {
     "sweep": "Sweep",
     "regret3": "Regret-3 insertion",
     "savings+ls": "Savings + local search",
-    "savings+ls+sa": "Savings + local search + simulated annealing (best)",
+    "savings+ls+sa": "Savings + local search + simulated annealing",
+    "savings+ls+rr": "Savings + local search + ruin and recreate (best)",
+    "ortools": "Google OR-Tools (comparison only)",
 }
 
 
@@ -100,6 +113,7 @@ def _response(run_id: int, plan: PlanRequest, inst: dict, sol: dict, conditions:
         "run_id": run_id, "name": plan.name, "algorithm": sol["algorithm"],
         "feasible": not errors and not unassigned, "errors": errors,
         "unassigned": unassigned, "suggestions": sol.get("suggestions", []),
+        "checks": sol.get("checks"),
         "late_stops": sum(s["late"] for s in stops), "trips": sum(r["trips"] for r in routes),
         "plan": plan.model_dump(),
         "total_km": round(sol["distance"] / 1000, 2), "vehicles_used": sol["vehicles"],
@@ -139,7 +153,7 @@ def plan_routes(plan: PlanRequest):
 
 class CompareRequest(BaseModel):
     plan: PlanRequest
-    algos: list[str] = Field(default_factory=lambda: ["nn", "savings", "savings+ls", "savings+ls+sa"])
+    algos: list[str] = Field(default_factory=lambda: ["nn", "savings", "savings+ls", "savings+ls+rr"])
 
 
 @app.post("/compare")
@@ -206,7 +220,7 @@ def reoptimize(run_id: int, req: ReoptimizeRequest):
         keep = {o.id for o in plan.orders} | {DEPOT_ID}
         start = [(d.get("kitchen", 0), [s for s in ids if s in keep])
                  for d, ids in zip(run["solution"]["route_details"], run["solution"]["route_ids"])]
-        algo = "initial+ls" if req.mode == "minimal" else "initial+ls+sa"
+        algo = "initial+ls" if req.mode == "minimal" else "initial+ls+rr"
         inst, sol = _solve(plan, start=start, algo=algo, conditions=cond, explain=True)
     new_id = _save(plan, inst, sol, parent_id=run_id)
     return _response(new_id, plan, inst, sol, cond)
@@ -372,7 +386,16 @@ def geocode(req: GeocodeRequest):
 
     found, used, approximate = None, fixed, False
     if req.anywhere or not boxes:
-        found, used = look(typed, boxes[0] if boxes else None), typed
+        # A kitchen can be in any city: try the address, then simpler forms of it
+        # ("near ..." removed, then the first parts dropped: "Cubbon Park Rd, Bengaluru").
+        for q in simpler_queries(typed):
+            found, used = look(q, None if req.anywhere else (boxes[0] if boxes else None)), q
+            if found:
+                break
+        if req.anywhere and not found:
+            if down:
+                raise down[0]
+            raise HTTPException(404, {"message": "address not found", **info, "suggestions": []})
     for q in tries if boxes and not found else []:
         for b in boxes:
             found, used = found or look(q, b, True), q
@@ -403,6 +426,20 @@ def geocode(req: GeocodeRequest):
     if not approximate:
         db.cache_put(_cache_key(used, found["lat"], found["lon"]), found["lat"], found["lon"], found["display"])
     return {**info, "corrected_address": used, **found, "cached": False, "confirmed": False, "approximate": approximate}
+
+
+_LANDMARK_WORDS = r"(near|nr\.?|opp\.?|opposite|behind|beside|next to|in front of)\b"
+
+
+def simpler_queries(address: str, most: int = 4) -> list[str]:
+    """The address, then simpler versions a map search is more likely to know."""
+    clean = re.sub(r"^[^\w(]+", "", address).strip()          # bullets and symbols in front
+    parts = [p.strip() for p in clean.split(",") if p.strip()]
+    no_near = [p for p in parts if not re.match(_LANDMARK_WORDS, p, re.IGNORECASE)]
+    out = [clean, ", ".join(no_near)]
+    for k in range(1, len(no_near) - 1):                        # keep at least two parts
+        out.append(", ".join(no_near[k:]))
+    return [q for q in dict.fromkeys(out) if q][:most]
 
 
 class ConfirmRequest(BaseModel):
@@ -447,6 +484,33 @@ def _road_near(lat: float, lon: float) -> dict:
     return e
 
 
+class SnapRequest(BaseModel):
+    points: list[list[float]] = Field(..., max_length=1000, description="[lat, lon] of each point")
+
+
+@app.post("/roads/snap")
+def snap_to_roads(req: SnapRequest):
+    """Nearest street-map junction for each point, and how far away it is. Used to keep the
+    simulated sample customers on streets (not in a lake or the sea). One vectorised pass
+    over the map's nodes per point: O(points x nodes)."""
+    import numpy as np
+    if not req.points:
+        return {"points": []}
+    graph = areas.graph_at(*req.points[0])
+    g = road_cond.load_graph(graph) if graph else None
+    if not g:
+        raise HTTPException(400, NO_MAP)
+    nodes = np.asarray(g[0], dtype=float)  # [lat, lon]
+    out = []
+    for lat, lon in req.points:
+        dy = (nodes[:, 0] - lat) * 110540
+        dx = (nodes[:, 1] - lon) * 111320 * math.cos(math.radians(lat))
+        d2 = dx * dx + dy * dy
+        k = int(d2.argmin())
+        out.append({"lat": float(nodes[k, 0]), "lon": float(nodes[k, 1]), "distance_m": float(math.sqrt(d2[k]))})
+    return {"points": out}
+
+
 @app.get("/roads/nearest")
 def nearest_road(lat: float, lon: float):
     return _road_near(lat, lon)
@@ -470,7 +534,13 @@ def add_road_event(req: RoadEventRequest):
     eid = db.add_road_event(u=e["u"], v=e["v"], kind=req.kind, factor=req.factor,
                             both_directions=int(req.both_directions and e["two_way"]),
                             source=req.source, note=req.note, line=e["line"])
-    return {"id": eid, **e, "kind": req.kind}
+    # A divided road is mapped as two one-way roads: the other direction is closed too, as a
+    # linked event ("pair:<id>") that is shown with this one and opened again with it.
+    side = road_cond.parallel_edges(e, areas.graph_at(req.lat, req.lon)) if req.both_directions else []
+    for p in side:
+        db.add_road_event(u=p["u"], v=p["v"], kind=req.kind, factor=req.factor, both_directions=int(p["two_way"]),
+                          source=req.source, note=f"pair:{eid}", line=p["line"])
+    return {"id": eid, **e, "kind": req.kind, "linked": len(side)}
 
 
 @app.get("/roads/events")
@@ -481,6 +551,9 @@ def road_events():
 @app.delete("/roads/events/{event_id}")
 def remove_road_event(event_id: int):
     db.deactivate_road_event(event_id)
+    for ev in db.list_road_events():
+        if ev.get("note") == f"pair:{event_id}":
+            db.deactivate_road_event(ev["id"])
     return {"ok": True}
 
 
