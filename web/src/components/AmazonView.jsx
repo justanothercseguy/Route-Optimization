@@ -41,6 +41,27 @@ function VanMap({ title, color, route, data, orders, t }) {
   );
 }
 
+// The fair test on all held-out routes (read from results/ by the API), shown even with no routes to open.
+function Summary({ summary }) {
+  const all = summary.at(-1);
+  if (!all) return null;
+  return (
+    <section className="card">
+      <h2>All {all.routes} routes in the test</h2>
+      <p className="muted small">Each route was planned from scratch by our planner and by Google OR-Tools, each with one CPU thread and 2 seconds, and compared with what the driver actually drove. These {all.routes} routes were held back: the planner was tuned on other routes, never on these.</p>
+      <div style={{ overflowX: "auto" }}><table className="data num">
+        <thead><tr><th>City</th><th>Routes</th><th>Average stops</th><th>Less driving than OR-Tools</th><th>Better than OR-Tools on</th><th>Less driving than the driver</th><th>OR-Tools vs the driver</th><th>Shorter whole day</th><th>Late: driver / OR-Tools / ours</th></tr></thead>
+        <tbody>{summary.map((r) => <tr key={r.city} style={r === all ? { fontWeight: 600 } : undefined}><td>{r.city}</td><td>{r.routes}</td><td>{r.stops}</td><td>{r.ours_vs_ortools_pct}%</td><td>{r.better_than_ortools} of {r.routes}</td><td>{r.ours_vs_driver_pct}%</td><td>{r.ortools_vs_driver_pct}%</td><td>{r.shorter_day_pct}%</td><td>{r.driver_late} / {r.ortools_late} / {r.ours_late}</td></tr>)}</tbody>
+      </table></div>
+      <p className="muted small" style={{ marginTop: 12 }}>
+        To be fair to the drivers: "less driving" is on paper. Driving times are Amazon's estimates, and drivers also think about parking, building entrances, safety and customer habits, which the data doesn't show. The comparison with OR-Tools is the like-for-like one: same data, same rules, same time.
+        Source: {all.source}.
+        The whole day shrinks less than the driving does, because most of it is spent handing over packages. The routes you can open here are simply the first three per city in Amazon's file, not our best ones.
+        Amazon moved the locations slightly for privacy. Data: 2021 Amazon Last Mile Routing Research Challenge, CC BY-NC 4.0.</p>
+    </section>
+  );
+}
+
 // Real Amazon routes: what the driver drove, next to what our planner would have done.
 export default function AmazonView() {
   const [routes, setRoutes] = useState(null);
@@ -55,7 +76,7 @@ export default function AmazonView() {
 
   useEffect(() => {
     api.amazonRoutes().then((r) => { setRoutes(r); setId((r.find((x) => x.city === "Seattle") ?? r[0])?.id ?? null); })
-      .catch((e) => setError(e.message === "Failed to fetch" ? "The planning server isn't running. Start it with start-site.bat and refresh." : e.message));
+      .catch((e) => setError(e.message === "Failed to fetch" ? "Couldn't reach the planning server. On the free plan it sleeps when nobody uses it and takes about a minute to wake up, so please refresh in a minute." : e.message));
     api.amazonSummary().then(setSummary).catch(() => {});
   }, []);
   useEffect(() => {
@@ -71,7 +92,7 @@ export default function AmazonView() {
 
   if (error) return <div className="alert red" role="alert"><Icon name="alert" />{error}</div>;
   if (!routes) return <p className="muted">Loading…</p>;
-  if (!routes.length) return <section className="card"><h2>No Amazon routes yet</h2><p className="muted">Run "python -m bench.fetch_amazon_demo" once to download a few.</p></section>;
+  if (!routes.length) return <div className="stack"><Summary summary={summary} /></div>;
 
   const cities = [...new Set(routes.map((r) => r.city))];
   const pickCity = (c) => { setCity(c); setId(routes.find((r) => r.city === c).id); };
@@ -112,21 +133,7 @@ export default function AmazonView() {
           </div>
         </>
       )}
-      {summary.length > 0 && (
-        <section className="card">
-          <h2>All {all.routes} routes in the test</h2>
-          <p className="muted small">Each route was planned from scratch by our planner and by Google OR-Tools, each with one CPU thread and 2 seconds, and compared with what the driver actually drove. These {all.routes} routes were held back: the planner was tuned on other routes, never on these.</p>
-          <div style={{ overflowX: "auto" }}><table className="data num">
-            <thead><tr><th>City</th><th>Routes</th><th>Average stops</th><th>Less driving than OR-Tools</th><th>Better than OR-Tools on</th><th>Less driving than the driver</th><th>OR-Tools vs the driver</th><th>Shorter whole day</th><th>Late: driver / OR-Tools / ours</th></tr></thead>
-            <tbody>{summary.map((r) => <tr key={r.city} style={r === all ? { fontWeight: 600 } : undefined}><td>{r.city}</td><td>{r.routes}</td><td>{r.stops}</td><td>{r.ours_vs_ortools_pct}%</td><td>{r.better_than_ortools} of {r.routes}</td><td>{r.ours_vs_driver_pct}%</td><td>{r.ortools_vs_driver_pct}%</td><td>{r.shorter_day_pct}%</td><td>{r.driver_late} / {r.ortools_late} / {r.ours_late}</td></tr>)}</tbody>
-          </table></div>
-          <p className="muted small" style={{ marginTop: 12 }}>
-            To be fair to the drivers: "less driving" is on paper. Driving times are Amazon's estimates, and drivers also think about parking, building entrances, safety and customer habits, which the data doesn't show. The comparison with OR-Tools is the like-for-like one: same data, same rules, same time.
-            Source: {all.source}.
-            The whole day shrinks less than the driving does, because most of it is spent handing over packages. The routes you can open here are simply the first three per city in Amazon's file, not our best ones.
-            Amazon moved the locations slightly for privacy. Data: 2021 Amazon Last Mile Routing Research Challenge, CC BY-NC 4.0.</p>
-        </section>
-      )}
+      <Summary summary={summary} />
     </div>
   );
 }

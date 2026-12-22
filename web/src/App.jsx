@@ -196,7 +196,7 @@ export default function App() {
   async function run(fn) {
     setBusy(true); setError("");
     try { await fn(); } catch (e) {
-      setError(e.message === "Failed to fetch" ? "The planning server isn't running. Start it with start-site.bat and try again." : e.message);
+      setError(e.message === "Failed to fetch" ? "Couldn't reach the planning server. On the free plan it sleeps when nobody uses it and takes about a minute to wake up, so please try again in a minute." : e.message);
     } finally { setBusy(false); }
   }
   const body = () => {
