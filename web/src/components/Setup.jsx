@@ -59,6 +59,10 @@ export function FleetPanel({ settings, setSettings, veh, onVehicleType, depot, s
         <label className="field">Start<input className="input" type="time" value={settings.day_start} onChange={onInput("day_start")} /></label>
         <label className="field">Back by<input className="input" type="time" value={settings.day_end} onChange={onInput("day_end")} /></label>
       </div>
+      <label className="row small" style={{ marginTop: 10, alignItems: "flex-start", gap: 8 }}>
+        <input type="checkbox" checked={settings.late_ok} onChange={(e) => set("late_ok")(e.target.checked)} />
+        <span>If an order can't make its promised time, still deliver it late: a {veh.one.toLowerCase()} comes back, reloads and takes it on a later trip before the shift ends. Orders that can be on time stay on time.</span>
+      </label>
       <h2 style={{ margin: "18px 0 10px" }}>{extra.length ? "Your kitchens" : "Your kitchen"}</h2>
       <Kitchen kitchen={depot} change={(c) => setDepot((d) => ({ ...d, ...c }))} onMap={() => onMoveKitchen(0)}
         scooters={settings.vehicles} setScooters={extra.length ? set("vehicles") : null} veh={veh} />

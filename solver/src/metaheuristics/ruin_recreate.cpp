@@ -56,6 +56,13 @@ std::vector<int> ruin(const Instance& inst, Work& w, const std::vector<std::vect
     return removed;
 }
 
+// Whole route within capacity and on time. Insertion checks assume the rest of the route is
+// fine, but ruin can take out a reload and leave two trips joined into one overloaded trip.
+bool route_ok(const Instance& inst, const RouteCache& rc) {
+    if (!inst.time_dependent()) return rc.prefix.back().feasible(inst);
+    return rc.prefix.back().load <= inst.capacity + 1e-6 && rc.fwd_ok.back();
+}
+
 // Reinsert the stops one by one at their cheapest feasible place. False if one fits nowhere.
 bool recreate(const Instance& inst, Work& w, std::vector<int> removed, std::vector<int>& changed,
               const RROptions& opt, std::mt19937_64& rng) {
@@ -75,7 +82,11 @@ bool recreate(const Instance& inst, Work& w, std::vector<int> removed, std::vect
     for (int u : removed) {
         double best = std::numeric_limits<double>::infinity();
         int best_r = -1, best_p = -1;
+        int used = 0;
+        for (const auto& r : w.routes) used += !r.empty();
         for (int r = 0; r < static_cast<int>(w.routes.size()); ++r) {
+            // A route the ruin emptied is a parked vehicle: using it again needs a free vehicle.
+            if (w.routes[r].empty() && used >= inst.num_vehicles) continue;
             const RouteCache& rc = w.caches[r];
             for (int p = 0; p + 1 < static_cast<int>(rc.seq.size()); ++p) {
                 const double delta = inst.dist(rc.seq[p], u) + inst.dist(u, rc.seq[p + 1]) -
@@ -85,8 +96,6 @@ bool recreate(const Instance& inst, Work& w, std::vector<int> removed, std::vect
             }
         }
         // A new vehicle, if the fleet has one left and u can be served on its own.
-        int used = 0;
-        for (const auto& r : w.routes) used += !r.empty();
         if (used < inst.num_vehicles) {
             const double delta = inst.dist(0, u) + inst.dist(u, 0);
             if (delta < best) {
@@ -103,6 +112,8 @@ bool recreate(const Instance& inst, Work& w, std::vector<int> removed, std::vect
         w.routes[best_r].insert(w.routes[best_r].begin() + best_p, u);
         w.caches[best_r].build(inst, w.routes[best_r]);
     }
+    for (const auto& rc : w.caches)
+        if (!route_ok(inst, rc)) return false;
     return true;
 }
 }  // namespace

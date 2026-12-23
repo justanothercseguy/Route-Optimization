@@ -17,7 +17,7 @@ import { clockToMinutes, colorOf, drivingLeft, haversine, indexStops, isSample, 
 const DEFAULT_DEPOT = { name: "Kitchen (Malviya Nagar)", lat: 26.853, lon: 75.805 };
 const DEFAULTS = {
   vehicle_type: "scooter", vehicles: 4, capacity: 25, reload_min: 10, speed_kmh: 20, day_start: "11:00", day_end: "15:00",
-  algo: "savings+ls+rr", time_limit: 4, traffic_aware: true,
+  algo: "savings+ls+rr", time_limit: 4, traffic_aware: true, late_ok: true,
 };
 const NO_RATES = { petrol: 0, mileage: 45, pay: 0 };
 const EXAMPLE_RATES = { INR: { petrol: 105, mileage: 45, pay: 0 } }; // currency -> rates, editable on the page
@@ -413,6 +413,13 @@ export default function App() {
                     </>;
                   })()}</div>
                   <button className="btn sm" onClick={() => setStep(1)}>Change {veh.many}</button></div>
+              )}
+              {result && !outdated && !result.live && result.late_stops > 0 && (
+                <div className="alert"><Icon name="alert" /><div style={{ flex: 1 }}>
+                  <b>{result.late_stops} order{result.late_stops > 1 ? "s" : ""} will arrive late.</b>
+                  <div className="small">{result.late_stops > 1 ? "They" : "It"} couldn't make the promised time, so instead of leaving {result.late_stops > 1 ? "them" : "it"} out, a {veh.one.toLowerCase()} comes back to the kitchen, reloads and takes {result.late_stops > 1 ? "them" : "it"} on a later trip. Every other order is on time.
+                    {result.late_suggestions?.length ? ` To get ${result.late_stops > 1 ? "them" : "it"} there on time too: ${result.late_suggestions.join(", or ")}.` : ""}</div>
+                </div></div>
               )}
               <section className="card">
                 <div className="row between wrap" style={{ marginBottom: 12 }}>

@@ -113,8 +113,13 @@ def _response(run_id: int, plan: PlanRequest, inst: dict, sol: dict, conditions:
         "run_id": run_id, "name": plan.name, "algorithm": sol["algorithm"],
         "feasible": not errors and not unassigned, "errors": errors,
         "unassigned": unassigned, "suggestions": sol.get("suggestions", []),
+        "late_suggestions": sol.get("late_suggestions", []),
         "checks": sol.get("checks"),
         "late_stops": sum(s["late"] for s in stops), "trips": sum(r["trips"] for r in routes),
+        # The plan with every promised time kept, before late deliveries were added: this is
+        # what the comparisons with other planners use, since they also keep every time slot.
+        "on_time_plan": {"total_km": round(sol.get("on_time", sol)["distance"] / 1000, 2),
+                         "undelivered": sol["on_time"]["unassigned"] if "on_time" in sol else len(unassigned)},
         "plan": plan.model_dump(),
         "total_km": round(sol["distance"] / 1000, 2), "vehicles_used": sol["vehicles"],
         "runtime_ms": sol["runtime_ms"], "distance_type": inst.get("distance_type"),
@@ -159,8 +164,9 @@ class CompareRequest(BaseModel):
 @app.post("/compare")
 def compare(req: CompareRequest):
     rows = []
+    strict = req.plan.model_copy(update={"late_ok": False})  # like for like: every time slot kept
     for a in req.algos:
-        inst, sol = _solve(req.plan, algo=a)
+        inst, sol = _solve(strict, algo=a)
         rows.append({"algorithm": a, "label": ALGORITHMS.get(a, a), "total_km": round(sol["distance"] / 1000, 2),
                      "vehicles": sol["vehicles"], "feasible": sol["feasible"],
                      "undelivered": len(sol["unassigned"]), "runtime_ms": sol["runtime_ms"]})

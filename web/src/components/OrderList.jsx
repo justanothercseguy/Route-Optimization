@@ -4,7 +4,7 @@ import { colorOf, isDelivered } from "../lib/orders.js";
 
 const FILTERS = [["all", "All"], ["move", "On the way"], ["plan", "Scheduled"], ["ok", "Delivered"], ["no", "Doesn't fit"]];
 const REASON = {
-  no_time: "Not enough time in the shift", too_big: "More boxes than one vehicle carries",
+  no_time: "No vehicle has time for it before the shift ends", too_big: "More boxes than one vehicle carries",
   unreachable: "Can't be reached inside its time slot",
   outside_shift: "Its delivery time is outside the shift",
 };
@@ -60,7 +60,7 @@ export default memo(function OrderList({ result, orders, stops, t, onEdit }) {
                   <span className="track"><i style={{ width: `${st.pct}%`, background: st.key === "ok" ? "var(--muted)" : undefined }} /></span>
                   <span className="muted small">trip {at.s.trip}</span></div>
               </>
-            ) : <div className="muted small" style={{ marginTop: 3 }}>{REASON[reasons.get(o.id)]}{o.window_start ? ` (${o.window_start} to ${o.window_end})` : ""}</div>}
+            ) : <div className="muted small" style={{ marginTop: 3 }}>{REASON[reasons.get(o.id)]}{o.window_start ? ` (promised ${o.window_start} to ${o.window_end ?? "any time"})` : ""}</div>}
           </button>
         ))}
         {shown.length > limit && <button className="btn" onClick={() => setLimit(limit + 100)}>Show more ({shown.length - limit})</button>}

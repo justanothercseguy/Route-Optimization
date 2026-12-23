@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from bench.vrp_io import haversine_m, solve_best, solve_variants, validate
+from bench.vrp_io import haversine_m, solve, solve_best, solve_variants, validate
 from roads import areas
 
 DEPOT_ID = "__depot__"  # solver id of the depot; inside a route it means "back to reload"
@@ -53,6 +53,8 @@ class PlanRequest(BaseModel):
     multi_trip: bool = Field(True, description="scooters may return to the depot, reload and go out again")
     reload_min: float = Field(10, ge=0, description="minutes at the depot between two trips")
     detour_factor: float = Field(1.3, ge=1.0, description="road km ≈ straight-line km × factor")
+    late_ok: bool = Field(True, description="an order that can't make its promised time still goes out, late, "
+                                            "on a later trip, if it can be delivered before the shift ends")
     traffic_aware: bool = Field(True, description="use time-of-day traffic (rush hours) when planning")
     algo: str = "savings+ls+rr"
     time_limit: float = Field(2.0, gt=0, le=60)
@@ -218,6 +220,12 @@ def solve_plan(plan: PlanRequest, conditions: dict | None, algo: str | None = No
         # Second, independent check of the finished plan: the Python validator replays every
         # scooter's day (travel, waiting, windows, boxes, reloads, shift end) without sharing any
         # code with the C++ solver. Left-out orders are reported separately, not as errors.
+        sol["on_time"] = {"distance": sol["distance"], "unassigned": len(sol["unassigned"])}
+        if p.late_ok and sol["unassigned"]:
+            strict, missed = inst, list(sol["unassigned"])
+            inst, sol = _deliver_late(p, inst, sol, algo or plan.algo)
+            if inst is not strict:  # kept for the "how to get them there on time" suggestions
+                sol["_strict"] = (strict, missed, set(sol["unassigned"]))
         _, errs, _ = validate(inst, sol["routes"])
         sol["python_check"] = [e for e in errs if not (e.startswith("customer") and e.endswith("0 times"))]
         return p, inst, sol
@@ -244,6 +252,8 @@ def solve_plan(plan: PlanRequest, conditions: dict | None, algo: str | None = No
               "distance": sum(s["distance"] for s in sols), "vehicles": sum(s["vehicles"] for s in sols),
               "feasible": all(s["feasible"] for s in sols), "errors": [e for s in sols for e in s["errors"]],
               "unassigned": [i for s in sols for i in s["unassigned"]],
+              "on_time": {"distance": sum(s.get("on_time", s)["distance"] for s in sols),
+                          "unassigned": sum(s["on_time"]["unassigned"] if "on_time" in s else len(s["unassigned"]) for s in sols)},
               "algorithm": sols[0]["algorithm"], "runtime_ms": max(s["runtime_ms"] for s in sols),
               "checks": {"engine_errors": [e for s in sols for e in s["errors"] if not e.endswith("is not visited")],
                          "python_errors": [e for s in sols for e in s.get("python_check", [])],
@@ -255,7 +265,83 @@ def solve_plan(plan: PlanRequest, conditions: dict | None, algo: str | None = No
             where = f" at {p.depot.name}" if len(subs) > 1 else ""
             merged["left_out"] += out
             merged["suggestions"] += [t + where for t in suggest_fixes(p, inst, out)]
+            if "_strict" in s:  # orders that go out late: what would get them there on time
+                strict, missed, still_out = s["_strict"]
+                merged.setdefault("late_suggestions", [])
+                merged["late_suggestions"] += [t + where for t in suggest_fixes(
+                    p, strict, [{"id": i, "reason": "still_out" if i in still_out else "no_time"} for i in missed])]
     return done[0][2], merged
+
+
+def _sub_instance(inst: dict, keep: list[int]) -> dict:
+    """The same instance cut down to the nodes in keep (keep[0] must be the depot, 0)."""
+    cut = lambda M: [[M[a][b] for b in keep] for a in keep]  # noqa: E731
+    out = dict(inst, nodes=[dict(inst["nodes"][i]) for i in keep], distance_matrix=cut(inst["distance_matrix"]),
+               time_matrix=cut(inst["time_matrix"]))
+    if "time_slots" in inst:
+        out["time_slots"] = [dict(sl, time_matrix=cut(sl["time_matrix"])) for sl in inst["time_slots"]]
+    return out
+
+
+def _deliver_late(p: PlanRequest, inst: dict, sol: dict, algo: str) -> tuple[dict, dict]:
+    """Second pass for the orders the on-time plan had to leave out: the scooters come back to
+    the kitchen, reload and take them out on extra trips, late, as long as they are back by
+    the end of the shift.
+
+    The on-time plan is not touched: the extra trips are added after each scooter's last
+    trip, so no order that was on time becomes late or is dropped to make room. Scooters are
+    filled in the order they come back (an unused scooter is free from the start); for each
+    one the solver plans the extra trips from the leftovers, with the promised times moved to
+    the end of the shift. describe() marks those orders as late."""
+    nodes, horizon = inst["nodes"], inst["nodes"][0]["due"]
+    index = {n["id"]: i for i, n in enumerate(nodes)}
+    # An order promised for before the shift starts is not a late order but a wrong time: it
+    # stays out and is reported as outside the shift.
+    left = [i for i in range(1, len(nodes)) if nodes[i]["id"] in set(sol["unassigned"]) and nodes[i]["due"] >= 0]
+    routes = [list(r) for r in sol["routes"]]
+    free = [(d["return_time"] + p.reload_min, k) for k, d in enumerate(sol["route_details"])]
+    free += [(0.0, len(routes) + j) for j in range(inst["num_vehicles"] - len(routes))]
+    budget = max(0.5, p.time_limit / 2 / max(1, len(free)))
+    for leave, k in sorted(free):
+        if not left or leave >= horizon:
+            continue
+        sub = _sub_instance(inst, [0, *left])
+        sub["nodes"][0]["ready"] = leave
+        for n in sub["nodes"][1:]:
+            n["due"] = max(n["due"], horizon)
+        sub["num_vehicles"] = 1
+        try:
+            extra = solve_best(sub, algo.replace("initial", "regret3"), budget, p.seed)
+        except Exception:  # noqa: BLE001 — keep what we have
+            break
+        if not extra["routes"]:
+            continue
+        trips = [0 if c == 0 else left[c - 1] for c in extra["routes"][0]]
+        if k < len(routes):
+            routes[k] += [0, *trips]
+        else:
+            routes.append(trips)
+        done = {c for c in trips if c}
+        left = [c for c in left if c not in done]
+    if len(left) == len(sol["unassigned"]):
+        return inst, sol
+    added = {nodes[c]["id"] for r in routes for c in r if c} & set(sol["unassigned"])
+    relaxed = dict(inst, nodes=[dict(n, due=max(n["due"], horizon)) if n["id"] in added else n for n in nodes])
+    # Replay the joined routes in the solver (no search) to get the schedule and its checks.
+    # Only the routed orders go in, so the replay has nothing to add and nothing to swap.
+    keep = [0, *sorted({c for r in routes for c in r if c})]
+    at = {c: i for i, c in enumerate(keep)}
+    late = solve(_sub_instance(relaxed, keep), "initial", 1.0, p.seed, {"routes": [[at[c] for c in r] for r in routes]})
+    served = {st["id"] for d in late["route_details"] for st in d["stops"]}
+    planned = {n["id"] for n in nodes[1:]} - set(sol["unassigned"])
+    if late["unassigned"] or not planned <= served:
+        return inst, sol  # should not happen; the on-time plan is the safe answer
+    late["routes"] = [[keep[c] for c in r] for r in late["routes"]]
+    late["unassigned"] = [n["id"] for n in nodes[1:] if n["id"] not in served]
+    late["feasible"] = late["feasible"] and not late["unassigned"]
+    late["on_time"] = sol["on_time"]
+    late["algorithm"] = sol["algorithm"]
+    return relaxed, late
 
 
 def describe(plan: PlanRequest, solution: dict, conditions: dict | None = None,

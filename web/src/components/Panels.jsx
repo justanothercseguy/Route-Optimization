@@ -87,13 +87,17 @@ const DayCurve = memo(function DayCurve({ result, t, dayStart }) {
 });
 
 export function Efficiency({ result, baseline, ortools, t, dayStart }) {
-  const same = baseline && baseline.undelivered === result.unassigned.length;
+  // The comparisons keep every promised time, so they are measured against this plan before
+  // any late extra trips were added (on_time_plan); the late trips are reported separately.
+  const mine = result.on_time_plan ?? { total_km: result.total_km, undelivered: result.unassigned.length };
+  const lateTrips = !result.live && result.late_stops > 0 && mine.total_km !== result.total_km;
+  const same = baseline && baseline.undelivered === mine.undelivered;
   const orOk = ortools && !ortools.failed;
-  const max = baseline ? Math.max(baseline.total_km, result.total_km, orOk ? ortools.total_km : 0) : 1;
-  const saved = same ? baseline.total_km - result.total_km : 0;
-  const bars = baseline && [["This plan", result.total_km, "var(--accent)"], ["Always going to the nearest stop", baseline.total_km, "var(--muted)"],
+  const max = baseline ? Math.max(baseline.total_km, mine.total_km, orOk ? ortools.total_km : 0) : 1;
+  const saved = same ? baseline.total_km - mine.total_km : 0;
+  const bars = baseline && [[lateTrips ? "This plan, on-time deliveries only" : "This plan", mine.total_km, "var(--accent)"], ["Always going to the nearest stop", baseline.total_km, "var(--muted)"],
     ...(orOk ? [["Google OR-Tools, same orders and time limit", ortools.total_km, "var(--muted)"]] : [])];
-  const orDiff = orOk ? ortools.total_km - result.total_km : 0;
+  const orDiff = orOk ? ortools.total_km - mine.total_km : 0;
   const c = result.checks;
   return (
     <section className="card">
@@ -113,12 +117,13 @@ export function Efficiency({ result, baseline, ortools, t, dayStart }) {
             </div>
           ))}
           {saved > 0.05 && <b className="good small">{saved.toFixed(1)} km shorter ({Math.round((100 * saved) / baseline.total_km)}%)</b>}
-          {!same && <p className="muted small">The nearest-stop way leaves out {baseline.undelivered} orders and this plan leaves out {result.unassigned.length}, so the distances can't be compared directly.</p>}
+          {!same && <p className="muted small">The nearest-stop way leaves out {baseline.undelivered} orders and this plan leaves out {mine.undelivered}, so the distances can't be compared directly.</p>}
+          {lateTrips && <p className="muted small">All three keep every promised time. This plan then adds extra trips for the {result.late_stops} late order{result.late_stops > 1 ? "s" : ""} ({(result.total_km - mine.total_km).toFixed(1)} km more, {result.total_km} km in all), which the other two would simply leave out.</p>}
           {result.road_events?.length > 0 && <p className="muted small">With {result.road_events.length} road change{result.road_events.length > 1 ? "s" : ""} on the map. A blocked road changes these distances only if a route used it; a slow road changes driving time, not distance, so the km stay the same unless a route switches streets.{result.live ? " The two comparisons plan the whole day again knowing the road changes from the start, while this plan was changed mid-day." : ""}</p>}
           {!ortools && <p className="muted small">Asking Google OR-Tools for its plan…</p>}
           {ortools?.failed && <p className="muted small">The OR-Tools comparison didn't run.</p>}
-          {orOk && (ortools.undelivered !== result.unassigned.length
-            ? <p className="muted small">OR-Tools leaves out {ortools.undelivered} orders and this plan {result.unassigned.length}, so compare delivered orders first.</p>
+          {orOk && (ortools.undelivered !== mine.undelivered
+            ? <p className="muted small">On time, OR-Tools leaves out {ortools.undelivered} orders and this plan {mine.undelivered}, so compare delivered orders first.</p>
             : <p className="small">{Math.abs(orDiff) < 0.05 ? "Same distance as OR-Tools." : orDiff > 0 ? `${orDiff.toFixed(1)} km shorter than OR-Tools.` : `OR-Tools found a plan ${(-orDiff).toFixed(1)} km shorter.`}</p>)}
         </>
       )}

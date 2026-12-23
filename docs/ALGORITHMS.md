@@ -175,9 +175,11 @@ infeasible, so it gets stuck. Ruin and recreate takes bigger steps:
 - **Recreate:** put the removed stops back one by one at their cheapest feasible place (O(1)
   check per position with the prefix/suffix segments), in a random order, farthest-from-depot
   first, or tightest-window first. Each position is skipped with 1% probability ("blinks"), so
-  the same ruin can rebuild differently. A new vehicle is opened only if the fleet has one left.
+  the same ruin can rebuild differently. A new vehicle is opened only if the fleet has one left;
+  a route the ruin emptied counts as a parked vehicle, so refilling it needs a free one too.
 - **Accept** like annealing (always if shorter, else with probability `exp(−Δ/T)`, with `T`
-  cooling from 1× to 0.005× the average edge length). If a stop fits nowhere, the attempt is
+  cooling from 1× to 0.005× the average edge length). If a stop fits nowhere, or a route ends
+  up over the box limit or late (ruin can take out a reload and join two trips), the attempt is
   dropped. Keeps the best ever; ends with a local-search polish (2-opt is not in the ruin step).
 - **Measured:** before/after on the Amazon tuning and held-out routes, one thread and 2 s,
   in RESULTS.md. Only the removal size and the temperature were tuned, on the tuning routes.

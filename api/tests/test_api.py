@@ -240,7 +240,7 @@ def test_scooters_reload_instead_of_exceeding_the_fleet():
 
 @pytest.mark.skipif(not HAVE, reason="build the C++ solver first")
 def test_orders_that_cannot_fit_are_listed_with_a_fix():
-    p = dict(plan(), vehicles=1, capacity=50, day_end="20:00")
+    p = dict(plan(), vehicles=1, capacity=50, day_end="20:00", late_ok=False)
     for o in p["orders"]:  # 12 stops of 10 minutes inside one hour: too much for one scooter
         o["window_start"], o["window_end"], o["service_min"] = "12:00", "13:00", 10
     p["orders"][0]["demand"] = 99
@@ -340,6 +340,36 @@ def test_simpler_queries_for_kitchen_addresses():
     q = simpler_queries("• State Central Library, Cubbon Park Rd, near Ambedkar Veedhi, Bengaluru")
     assert q[0].startswith("State Central Library") and "near" not in q[1]
     assert "Cubbon Park Rd, Bengaluru" in q
+
+
+@pytest.mark.skipif(not HAVE, reason="build the C++ solver first")
+def test_orders_that_miss_their_time_go_out_late_on_a_later_trip():
+    p = dict(plan(), vehicles=1, capacity=5, day_end="16:00", algo="savings+ls+rr", time_limit=1)
+    for o in p["orders"]:  # 12 stops of 10 minutes inside one hour: too much for one scooter
+        o["window_start"], o["window_end"], o["service_min"] = "12:00", "13:00", 10
+    with TestClient(app) as c:
+        strict = c.post("/plan", json=dict(p, late_ok=False)).json()
+        body = c.post("/plan", json=p).json()
+        on_time = {s["id"] for s in strict["routes"][0]["stops"]}
+        stops = body["routes"][0]["stops"]
+        late = {s["id"] for s in stops if s["late"]}
+        assert strict["unassigned"] and not body["unassigned"] and len(stops) == 12
+        assert on_time == {s["id"] for s in stops if not s["late"]}  # nobody on time became late
+        assert late and all(s["trip"] > 1 for s in stops if s["late"]) and body["late_stops"] == len(late)
+        assert body["routes"][0]["return"] <= "16:00" and body["errors"] == []
+        assert not body["checks"]["engine_errors"] and not body["checks"]["python_errors"]
+        # comparisons use the plan with every promised time kept
+        assert body["on_time_plan"] == {"total_km": strict["total_km"], "undelivered": len(strict["unassigned"])}
+
+
+@pytest.mark.skipif(not HAVE, reason="build the C++ solver first")
+def test_ruin_and_recreate_keeps_the_fleet_and_box_limits():
+    p = dict(plan(40), vehicles=2, capacity=8, algo="savings+ls+rr", time_limit=1, day_end="16:00")
+    with TestClient(app) as c:
+        body = c.post("/plan", json=p).json()
+    assert body["vehicles_used"] <= 2 and len(body["routes"]) <= 2
+    assert all(r["load"] <= 8 for r in body["routes"])
+    assert not body["checks"]["engine_errors"] and not body["checks"]["python_errors"]
 
 
 @pytest.mark.skipif(not HAVE, reason="build the C++ solver first")
